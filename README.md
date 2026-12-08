@@ -29,7 +29,23 @@ You write a request such as "make a 10 mm cube, then tetrahedral-mesh it". The a
    `report.md`, a record of the run.
 
 It works with three SALOME modules: **SHAPER** for CAD (the default), **GEOM** for CAD when your
-request names it ("using GEOM"), and **SMESH** for meshing.
+request names it ("using GEOM") or targets an existing GEOM object, and **SMESH** for meshing.
+
+### Work on an existing study
+
+When the SALOME study already contains objects (built by hand, imported, or from an earlier
+session), the agent discovers `GEOM`, `SHAPERSTUDY`, and `SMESH` objects—and flags which ones are
+visible in the viewer:
+
+- **GEOM objects** can be measured, checked, transformed, filleted, cut/fused, or meshed in SMESH.
+- **SHAPERSTUDY objects** can be meshed in SMESH (and their existing groups used); CAD edits on
+  existing SHAPER parts are not supported yet.
+- **SMESH meshes** can be inspected (`mesh_info`, `check_quality`) and exported (`export_mesh`);
+  in-place mesh editing is not supported yet.
+
+Pre-existing objects are treated as read-only and are never deleted by `/undo` or cleanup;
+`result.py` looks them up by name in the open study (`find_object(..., component)` /
+`_shaper_shape(...)`).
 
 ## Quick start
 
