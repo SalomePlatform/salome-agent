@@ -451,7 +451,8 @@ def _spec(session: AmendSession) -> ModuleSpec:
 
 def run_amend(text: str, graph, llm, client, turn: int, policy: dict, *,
               history=(), selection=None, session=None, cancel=None,
-              image_description=None, earlier_images=(), image_reread_of=None):
+              image_description=None, earlier_images=(), image_reread_of=None,
+              study_context: str = ""):
     session = session or AmendSession(graph, client, turn)
     blocks = ["Build graph:\n" + graph.render()]
     snap = _snapshot(client, graph)
@@ -481,6 +482,8 @@ def run_amend(text: str, graph, llm, client, turn: int, policy: dict, *,
     elif earlier_images or image_reread_of:
         blocks.append("The model you are amending should match this description unless "
                       "the user says otherwise.")
+    if study_context:
+        blocks.append(study_context)
     blocks.append(f"The user says: {text}")
     tools = ["edit_arg", "delete_node"]
     tools += ["reread_image"] if session.images else []

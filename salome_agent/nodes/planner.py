@@ -152,8 +152,25 @@ def blank_stages(stage_plans: list[dict]) -> dict:
     }
 
 
+_EXISTING_STUDY_RULES = """
+
+Existing study objects:
+- When "Objects already in the study" is listed in the request, those objects
+  already exist in SALOME. Do not rebuild them -- refer to them by their exact
+  name in the stage intent/params.
+- When the user does not name an object ("mesh this", "fillet the box"), prefer
+  objects marked `visible`.
+- Routing for existing objects:
+  - CAD operations (fillet, chamfer, boolean, transform, measure) on an existing
+    `GEOM` object MUST use module `geom` (overriding the SHAPER default).
+  - Meshing, inspecting, or exporting an existing `GEOM`, `SHAPERSTUDY`, or
+    `SMESH` object uses module `smesh`.
+  - CAD operations on an existing `SHAPERSTUDY` object are not supported yet."""
+
+
 def plan(request: str, llm, detail: str = "balanced",
-         image_spec: dict | None = None, pin_from: str | None = None) -> list[dict]:
+         image_spec: dict | None = None, pin_from: str | None = None,
+         study_context: str = "") -> list[dict]:
     """`pin_from` is the user's own text when `request` also carries earlier
     requests, which may name another module."""
     system = PLANNER_SYSTEM_PROMPT + _DETAIL_HINT.get(detail, "")
@@ -163,6 +180,9 @@ def plan(request: str, llm, detail: str = "balanced",
                    f'uses module "{pinned}".')
     if pinned != "geom":
         system += _SHAPER_STAGES
+    if study_context:
+        system += _EXISTING_STUDY_RULES
+        request = f"{request}\n\n{study_context}"
     if image_spec:
         request = f"{request}\n\n{compact_spec(image_spec)}"
     messages = [{"role": "system", "content": system},

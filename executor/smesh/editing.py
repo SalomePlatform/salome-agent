@@ -66,16 +66,23 @@ def tool_convert_to_quadratic(executor, args: dict):
           "required": ["mesh", "format"]})
 def tool_export_mesh(executor, args: dict):
     m, fmt = args.get("mesh"), args.get("format")
-    mesh_of(executor, m)
+    info = mesh_of(executor, m, allow_foreign=True)
     if fmt not in _FORMATS:
         raise ValueError(f"format must be one of {', '.join(_FORMATS)}")
     run_dir = getattr(executor, "run_dir", None) or os.getcwd()
     os.makedirs(run_dir, exist_ok=True)
     path = os.path.join(run_dir, f"{m}.{fmt}")
-    run(state(executor), f"{m}.{_FORMATS[fmt].format(path=path)}")
     rel = f"{m}.{fmt}"
-    code = f"{m}.{_FORMATS[fmt].format(path=rel)}"
-    return {"ok": True, "records": [record("Export", code, recv=m)], "mesh": m, "path": path,
+    if info.foreign:
+        method = _FORMATS[fmt].split("(", 1)[0]
+        getattr(info.mesh_obj, method)(path)
+        code = f'smesh.Mesh(find_object("{m}", "SMESH")).{_FORMATS[fmt].format(path=rel)}'
+        rec = {**record("Export", code), "keep": True}
+    else:
+        run(state(executor), f"{m}.{_FORMATS[fmt].format(path=path)}")
+        code = f"{m}.{_FORMATS[fmt].format(path=rel)}"
+        rec = record("Export", code, recv=m)
+    return {"ok": True, "records": [rec], "mesh": m, "path": path,
             "note": f"written to {path}; result.py writes {rel} in the folder it runs from"}
 
 

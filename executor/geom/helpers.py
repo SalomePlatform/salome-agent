@@ -48,6 +48,31 @@ def _next_name(executor, prefix: str) -> str:
     return f"{stem}{_counters[prefix]}"
 
 
+def get_shape(executor, name: str) -> tuple:
+    """Resolve `name` to (shape_obj, ArgRef). Checks session `geom_bindings`
+    first, then falls back to existing study objects in GEOM (returning a
+    `"study"` ArgRef without adding `name` to `geom_bindings`)."""
+    if name in executor.geom_bindings:
+        return executor.geom_bindings[name], {"kind": "ref", "value": name}
+    salome = (getattr(executor, "namespace", None) or {}).get("salome")
+    if salome is not None and hasattr(getattr(salome, "myStudy", None), "FindObjectByName"):
+        from agent_server.backend import resolve_study_object
+        try:
+            sobj, _ = resolve_study_object(executor, name, ("GEOM",))
+            return sobj.GetObject(), {"kind": "study", "value": name, "component": "GEOM"}
+        except LookupError:
+            pass
+        try:
+            resolve_study_object(executor, name, ("SHAPERSTUDY",))
+        except LookupError:
+            pass
+        else:
+            raise ValueError(
+                f"{name} is in SHAPERSTUDY, not GEOM; CAD operations on existing "
+                "SHAPER objects are not supported yet — mesh it in SMESH instead")
+    raise KeyError(name)
+
+
 def _resolve(executor, arg: ArgRef):
     if arg["kind"] == "literal":
         return arg["value"]
@@ -56,7 +81,9 @@ def _resolve(executor, arg: ArgRef):
     if arg["kind"] == "list":
         return [_resolve(executor, a) for a in arg["value"]]
     if arg["kind"] == "study":
-        return executor.namespace["find_object"](arg["value"])
+        comp = arg.get("component")
+        fo = executor.namespace["find_object"]
+        return fo(arg["value"], comp) if comp else fo(arg["value"])
     raise ValueError(f"unknown ArgRef kind {arg['kind']!r}")
 
 

@@ -72,6 +72,8 @@ class Core:
                 out[name] = {"members": dir(obj) if obj is not None else []}
             return {"id": rid, **out}
         if cmd == "list_study":
+            if hasattr(b, "list_study"):
+                return {"id": rid, "objects": b.list_study()}
             salome = b.namespace["salome"]
             objs = []
             root = salome.myStudy.FindObjectID("0:1")

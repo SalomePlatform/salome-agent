@@ -35,6 +35,8 @@ def shape_props(executor, name: str) -> dict:
     st = state(executor)
     geompy = st.ns["geompy"]
     obj = evaluate(st, expr)
+    if owner == "shaper_study":
+        obj = geom_copy(st, obj)
     p = geompy.BasicProperties(obj)
     return {"type": str(obj.GetShapeType()).lower(), "area": round(p[1], 4),
             "volume": round(p[2], 4), "faces": geompy.NumberOfFaces(obj)}
@@ -74,7 +76,9 @@ def failure_line(f: dict) -> str:
             f"{f['reason']}")
 
 
-def _mesh(st, name):
+def _mesh(st, name, info=None):
+    if info is not None and getattr(info, "foreign", False):
+        return info.mesh_obj
     return st.ns[name]
 
 
@@ -170,17 +174,23 @@ def quality(st, m, criterion: str) -> "dict | None":
     return {"min": round(lo, 4), "max": round(hi, 4)}
 
 
-def measure_mesh(executor, name: str) -> dict:
+def measure_mesh(executor, name: str, *, allow_foreign: bool = False) -> dict:
     st = state(executor)
-    info = mesh_of(executor, name)
-    m = _mesh(st, name)
+    info = mesh_of(executor, name, allow_foreign=allow_foreign)
+    m = _mesh(st, name, info)
     smesh = st.ns["smesh"]
     out = counts(st, m)
-    props = shape_props(executor, info.shape)
-    out["shape_area"], out["shape_volume"] = props["area"], props["volume"]
+    if not info.foreign:
+        props = shape_props(executor, info.shape)
+        out["shape_area"], out["shape_volume"] = props["area"], props["volume"]
     out["volume"] = round(smesh.GetVolume(m), 4) if out["volumes"] else 0.0
     out["area"] = round(smesh.GetArea(m), 4) if out["faces"] else 0.0
     out["quality"] = {k: q for k in _REPLY_QUALITY if (q := quality(st, m, k))}
+    if info.foreign:
+        out["groups"] = {g.GetName(): g.Size() for g in (m.GetGroups() if hasattr(m, "GetGroups") else [])}
+        out["group_notes"] = {}
+        out["errors"] = []
+        return out
     out["groups"] = {g: st.ns[f"{name}_{g}"].Size() for g in info.groups}
     notes = {g: group_note(element, out["groups"][g], out, _areas(executor, st, name, g))
              for g, element in info.groups.items()}
@@ -288,7 +298,7 @@ def tool_compute(executor, args: dict):
       schema=_MESH)
 def tool_mesh_info(executor, args: dict):
     return {"ok": True, "records": [], "mesh": args.get("mesh"),
-            **measure_mesh(executor, args.get("mesh"))}
+            **measure_mesh(executor, args.get("mesh"), allow_foreign=True)}
 
 
 @tool("check_quality", category="query",
@@ -302,10 +312,10 @@ def tool_mesh_info(executor, args: dict):
 def tool_check_quality(executor, args: dict):
     st = state(executor)
     name, criterion = args.get("mesh"), args.get("criterion")
-    mesh_of(executor, name)
+    info = mesh_of(executor, name, allow_foreign=True)
     if criterion not in QUALITY:
         raise ValueError(f"criterion must be one of {', '.join(QUALITY)}")
-    m = _mesh(st, name)
+    m = _mesh(st, name, info)
     q = quality(st, m, criterion)
     if q is None:
         raise ValueError(f"{criterion} does not apply to the elements of {name}")

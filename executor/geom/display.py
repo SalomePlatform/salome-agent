@@ -1,6 +1,18 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-from executor.geom.helpers import tool, _gui_call
+from executor.geom.helpers import get_shape, tool, _gui_call
+
+
+def _owned_shape(executor, name: str):
+    if name in executor.geom_bindings:
+        return executor.geom_bindings[name]
+    try:
+        get_shape(executor, name)
+    except KeyError:
+        raise KeyError(name)
+    raise ValueError(
+        f"{name} is an existing object not built in this session; display properties "
+        "can only be changed on shapes built by this conversation")
 
 
 @tool("set_color", category="display",
@@ -9,7 +21,7 @@ from executor.geom.helpers import tool, _gui_call
       arg_types={"red": int, "green": int, "blue": int})
 def tool_set_color(executor, args: dict):
     # Live call for immediate GUI update
-    shape = executor.geom_bindings[args["shape"]]
+    shape = _owned_shape(executor, args["shape"])
     # Import SALOMEDS at call time
     try:
         from salome.kernel import SALOMEDS
@@ -38,7 +50,7 @@ def tool_set_color(executor, args: dict):
       schema={"type": "object", "properties": {"shape": {"type": "string"}, "transparency": {"type": "number", "minimum": 0.0, "maximum": 1.0}}, "required": ["shape", "transparency"]},
       arg_types={"transparency": float})
 def tool_set_transparency(executor, args: dict):
-    shape = executor.geom_bindings[args["shape"]]
+    shape = _owned_shape(executor, args["shape"])
     # Best-effort live GUI update. Headless (no GUI process),
     # ImportComponentGUI itself can raise -- keep the whole thing guarded,
     # the codegen `gui_call` emit is wrapped the same way.
@@ -64,7 +76,7 @@ def tool_set_transparency(executor, args: dict):
       schema={"type": "object", "properties": {"shape": {"type": "string"}, "mode": {"type": "integer", "enum": [0, 1, 2], "description": "0=wireframe, 1=shading, 2=shading+edges"}}, "required": ["shape", "mode"]},
       arg_types={"mode": int})
 def tool_set_display_mode(executor, args: dict):
-    shape = executor.geom_bindings[args["shape"]]
+    shape = _owned_shape(executor, args["shape"])
     _gui_call(executor, shape, "setDisplayMode", args["mode"])
 
     # Record for codegen: no out_vars, no publish, gui_call emit

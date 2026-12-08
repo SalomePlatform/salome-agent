@@ -92,6 +92,9 @@ class ReplayExecutorClient:
         return self._next("introspect", {"names": names})
 
     def list_study(self):
+        nxt = self._calls[self._i] if self._i < len(self._calls) else None
+        if nxt is None or nxt["cmd"] != "list_study":
+            return {"objects": []}
         return self._next("list_study", {})
 
     def run(self, code, timeout, module=None):

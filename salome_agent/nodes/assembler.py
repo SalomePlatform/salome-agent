@@ -32,7 +32,7 @@ _GUI_INIT = """gg = salome.ImportComponentGUI("GEOM")
 
 # Only emitted when a stage actually looks an object up in the study by name
 # (a cross-stage / cross-module reference — codegen emits `find_object("x")`).
-_FIND_OBJECT = """def find_object(name):
+_FIND_OBJECT = """def find_object(name, component=None):
     def walk(sobj):
         it = salome.myStudy.NewChildIterator(sobj)
         while it.More():
@@ -44,9 +44,12 @@ _FIND_OBJECT = """def find_object(name):
                 return found
             it.Next()
         return None
-    result = walk(salome.myStudy.FindObjectID("0:1"))
+    root = (salome.myStudy.FindComponent(component) if component
+            else salome.myStudy.FindObjectID("0:1"))
+    result = walk(root) if root is not None else None
     if result is None:
-        raise LookupError(f"no study object named {name!r}")
+        where = f" in {component}" if component else ""
+        raise LookupError(f"no study object named {name!r}{where}")
     return result
 """
 
@@ -158,6 +161,8 @@ def render_script(graph, run_id: str, roots: list | None = None) -> str:
     if "study_ns" in body:
         preamble += 'study_ns = "salome_agent_run"\n'
 
+    if "find_object(" in body or ("_shaper_shape(" in body and "shaper" not in modules):
+        header += "# note: references pre-existing objects in the open study\n"
     postamble = "".join(spec_for(name).postamble for name in sorted(modules))
     return header + "\n" + preamble + "\n" + body + "\n" + postamble
 

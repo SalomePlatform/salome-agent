@@ -9,6 +9,9 @@ def _fmt_arg(arg: dict) -> str:
     if kind == "list":
         return "[" + ", ".join(_fmt_arg(a) for a in arg["value"]) + "]"
     if kind == "study":
+        comp = arg.get("component")
+        if comp:
+            return f'find_object("{arg["value"]}", "{comp}")'
         return f'find_object("{arg["value"]}")'
     if kind == "expr":
         return arg["value"]
@@ -66,6 +69,8 @@ def _reachable_with_display(call_log: list[dict], reachable: set[str]) -> set[tu
         elif call.get("recv") in reachable:
             # Display record: no out_vars but recv is reachable
             reachable_calls.add((i, True))
+        elif call.get("keep"):
+            reachable_calls.add((i, False))
     return reachable_calls
 
 

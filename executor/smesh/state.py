@@ -48,8 +48,10 @@ class GeoGroup:
 
 
 class MeshInfo:
-    def __init__(self, shape: str, owner: str):
+    def __init__(self, shape: str, owner: str, *, foreign: bool = False, mesh_obj=None):
         self.shape, self.owner = shape, owner
+        self.foreign = foreign
+        self.mesh_obj = mesh_obj
         self.dim: int | None = None
         self.setup: str | None = None
         # var of the NETGEN parameters when a NETGEN preset meshes it
@@ -78,7 +80,8 @@ def state(executor) -> SmeshState:
     if st is None:
         from salome.smesh import smeshBuilder
         ns = {"salome": executor.namespace["salome"], "smesh": executor.namespace["smesh"],
-              "smeshBuilder": smeshBuilder, "geompy": executor.namespace["geompy"]}
+              "smeshBuilder": smeshBuilder, "geompy": executor.namespace["geompy"],
+              "find_object": executor.namespace["find_object"]}
         exec(_INIT + _HELPERS, ns)
         st = executor.__dict__["smesh_state"] = SmeshState(ns)
     return st
@@ -86,6 +89,17 @@ def state(executor) -> SmeshState:
 
 def _shaper(executor):
     return executor.__dict__.get("shaper_state")
+
+
+def _study_lookup(executor, name: str, components: tuple[str, ...]):
+    salome = (getattr(executor, "namespace", None) or {}).get("salome")
+    if salome is None or not hasattr(getattr(salome, "myStudy", None), "FindObjectByName"):
+        return None
+    from agent_server.backend import resolve_study_object
+    try:
+        return resolve_study_object(executor, name, components)
+    except LookupError:
+        return None
 
 
 def shape_ref(executor, name) -> tuple:
@@ -100,6 +114,14 @@ def shape_ref(executor, name) -> tuple:
     if name in executor.geom_bindings:
         st.ns[name] = executor.geom_bindings[name]
         return name, "geom"
+    found = _study_lookup(executor, name, ("SHAPERSTUDY", "GEOM"))
+    if found is not None:
+        _, comp = found
+        if comp == "SHAPERSTUDY":
+            return f'_shaper_shape("{name}")', "shaper_study"
+        if "find_object" not in st.ns and "find_object" in executor.namespace:
+            st.ns["find_object"] = executor.namespace["find_object"]
+        return f'find_object("{name}", "GEOM")', "geom_study"
     known = sorted([*((sh.objects if sh else {})), *executor.geom_bindings, *st.geo_groups])
     raise ValueError(f"no published shape or group named {name!r}; published: "
                      f"{', '.join(known) or 'none'}")
@@ -113,16 +135,36 @@ def group_ref(executor, name) -> tuple:
         if sh is not None and name in getattr(sh, "groups", {}):
             g = st.geo_groups[name] = GeoGroup(sh.groups[name], "shaper", "")
         else:
+            found = _study_lookup(executor, name, ("SHAPERSTUDY", "GEOM"))
+            if found is not None:
+                _, comp = found
+                if comp == "SHAPERSTUDY":
+                    return f'_shaper_shape("{name}")', GeoGroup("", "shaper_study", "")
+                if "find_object" not in st.ns and "find_object" in executor.namespace:
+                    st.ns["find_object"] = executor.namespace["find_object"]
+                return f'find_object("{name}", "GEOM")', GeoGroup("", "geom_study", "")
             raise ValueError(f"no named group {name!r}; name faces or edges with "
                              "name_subshapes first")
     return (f'_shaper_shape("{name}")' if g.owner == "shaper" else name), g
 
 
-def mesh_of(executor, name) -> MeshInfo:
-    m = state(executor).meshes.get(name)
-    if m is None:
-        raise ValueError(f"no mesh named {name!r}; make one with create_mesh")
-    return m
+def mesh_of(executor, name, *, allow_foreign: bool = False) -> MeshInfo:
+    st = state(executor)
+    m = st.meshes.get(name)
+    if m is not None:
+        return m
+    if isinstance(name, str):
+        found = _study_lookup(executor, name, ("SMESH",))
+        if found is not None:
+            if not allow_foreign:
+                raise ValueError(
+                    f"{name} is an existing mesh not built in this session; "
+                    "in-place mesh editing is not supported yet — create a new "
+                    "mesh on its geometry instead")
+            sobj, _ = found
+            return MeshInfo("", "smesh_study", foreign=True,
+                            mesh_obj=st.ns["smesh"].Mesh(sobj.GetObject()))
+    raise ValueError(f"no mesh named {name!r}; make one with create_mesh")
 
 
 def run(st: SmeshState, code: str) -> None:

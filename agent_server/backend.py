@@ -52,13 +52,22 @@ def _find(study, name, components=_SHAPE_COMPONENTS):
     return [sobj for comp in components for sobj in study.FindObjectByName(name, comp)]
 
 
-def forget_names(namespace: dict, geom_bindings: dict, names: list, erase=None) -> dict:
+def _is_owned(name: str, owned, name_prefix: str) -> bool:
+    if owned is None:
+        return True
+    return name in owned or bool(name_prefix and name.startswith(name_prefix))
+
+
+def forget_names(namespace: dict, geom_bindings: dict, names: list, erase=None,
+                 *, owned=None, name_prefix: str = "") -> dict:
     """erase(entry), when given, takes the object out of the viewer first —
     removing the study object alone leaves its presentation on screen."""
     study = namespace["salome"].myStudy
     builder = study.NewBuilder()
     removed = []
     for name in names:
+        if not _is_owned(name, owned, name_prefix):
+            continue
         geom_bindings.pop(name, None)
         for sobj in _find(study, name):
             if erase is not None:
@@ -72,21 +81,27 @@ def forget_names(namespace: dict, geom_bindings: dict, names: list, erase=None) 
     return {"ok": True, "removed": removed}
 
 
-def display_names(namespace: dict, names: list, show) -> dict:
+def display_names(namespace: dict, names: list, show,
+                  *, owned=None, name_prefix: str = "") -> dict:
     study = namespace["salome"].myStudy
     shown = []
     for name in names:
+        if not _is_owned(name, owned, name_prefix):
+            continue
         for sobj in _find(study, name, ("GEOM",)):
             show(sobj.GetID())
             shown.append(name)
     return {"ok": True, "shown": shown}
 
 
-def hide_names(namespace: dict, names: list, erase) -> dict:
+def hide_names(namespace: dict, names: list, erase,
+               *, owned=None, name_prefix: str = "") -> dict:
     """Takes objects out of the viewer; they stay in the study."""
     study = namespace["salome"].myStudy
     hidden = []
     for name in names:
+        if not _is_owned(name, owned, name_prefix):
+            continue
         for sobj in _find(study, name, ("GEOM",)):
             erase(sobj.GetID())
             hidden.append(name)
@@ -121,6 +136,142 @@ def clear_study(namespace: dict) -> int:
     return len(objs)
 
 
+def _owned_names(backend) -> set[str]:
+    names = set(getattr(backend, "geom_bindings", {}) or ())
+    sh = backend.__dict__.get("shaper_state") if hasattr(backend, "__dict__") else None
+    if sh is not None:
+        names.update(getattr(sh, "objects", {}) or ())
+        names.update(getattr(sh, "sketches", {}) or ())
+        names.update(getattr(sh, "groups", {}) or ())
+    sm = backend.__dict__.get("smesh_state") if hasattr(backend, "__dict__") else None
+    if sm is not None:
+        names.update(k for k, v in (getattr(sm, "meshes", {}) or {}).items()
+                     if not getattr(v, "foreign", False))
+        names.update(k for k, v in (getattr(sm, "geo_groups", {}) or {}).items()
+                     if getattr(v, "owner", "") not in ("geom_study", "shaper_study"))
+    return names
+
+
+def _object_kind(comp: str, obj, geompy, parent: str | None) -> str:
+    if obj is None:
+        return ""
+    tname = type(obj).__name__
+    if comp == "GEOM":
+        group_code = (getattr(geompy, "ShapeType", None) or {}).get("GROUP")
+        try:
+            if group_code is not None and hasattr(obj, "GetType") and obj.GetType() == group_code:
+                return "group"
+        except Exception:
+            pass
+        if hasattr(obj, "GetShapeType"):
+            try:
+                return str(obj.GetShapeType()).lower()
+            except Exception:
+                pass
+        return "group" if parent else "shape"
+    if comp == "SHAPERSTUDY":
+        return "group" if tname == "_objref_SHAPER_Group" else "shape"
+    if comp == "SMESH":
+        if parent is None:
+            return "mesh"
+        if "submesh" in tname.lower():
+            return "submesh"
+        return "mesh_group"
+    return ""
+
+
+def _safe_visible(is_visible, entry: str):
+    if is_visible is None:
+        return None
+    try:
+        return bool(is_visible(entry))
+    except Exception:
+        return False
+
+
+def list_study_inventory(backend, is_visible=None) -> list[dict]:
+    """Walk GEOM, SHAPERSTUDY and SMESH in the study (including child groups
+    and sub-meshes), skipping emptied labels."""
+    study = backend.namespace["salome"].myStudy
+    geompy = backend.namespace.get("geompy")
+    owned = _owned_names(backend)
+    prefix = getattr(backend, "name_prefix", "") or ""
+    out: list[dict] = []
+
+    def walk_children(comp: str, parent_sobj, top_name: str):
+        it = study.NewChildIterator(parent_sobj)
+        while it.More():
+            ch = it.Value()
+            it.Next()
+            if not ch.GetAllAttributes():
+                continue
+            obj = ch.GetObject()
+            name = ch.GetName()
+            if obj is not None and name:
+                entry = ch.GetID()
+                out.append({
+                    "name": name,
+                    "component": comp,
+                    "entry": entry,
+                    "kind": _object_kind(comp, obj, geompy, top_name),
+                    "parent": top_name,
+                    "visible": _safe_visible(is_visible, entry),
+                    "owned": _is_owned(name, owned, prefix),
+                })
+            walk_children(comp, ch, top_name)
+
+    for comp in ("GEOM", "SHAPERSTUDY", "SMESH"):
+        root = study.FindComponent(comp)
+        if root is None:
+            continue
+        it = study.NewChildIterator(root)
+        while it.More():
+            sobj = it.Value()
+            it.Next()
+            if not sobj.GetAllAttributes():
+                continue
+            name = sobj.GetName()
+            obj = sobj.GetObject()
+            if obj is not None and name:
+                entry = sobj.GetID()
+                out.append({
+                    "name": name,
+                    "component": comp,
+                    "entry": entry,
+                    "kind": _object_kind(comp, obj, geompy, None),
+                    "parent": None,
+                    "visible": _safe_visible(is_visible, entry),
+                    "owned": _is_owned(name, owned, prefix),
+                })
+                walk_children(comp, sobj, name)
+    return out
+
+
+def resolve_study_object(backend, name: str, components: tuple[str, ...],
+                         is_visible=None) -> tuple:
+    """Resolve `name` across `components` (in order). Disambiguates duplicates
+    when exactly one match is visible; raises ValueError if still ambiguous or
+    LookupError if absent."""
+    study = backend.namespace["salome"].myStudy
+    matches: list[tuple] = []
+    for comp in components:
+        for sobj in study.FindObjectByName(name, comp):
+            if hasattr(sobj, "GetAllAttributes") and not sobj.GetAllAttributes():
+                continue
+            matches.append((sobj, comp))
+    if not matches:
+        raise LookupError(f"no study object named {name!r} in {', '.join(components)}")
+    if len(matches) == 1:
+        return matches[0]
+    vis_fn = is_visible if is_visible is not None else getattr(backend, "_is_visible_fn", None)
+    if vis_fn is not None:
+        vis = [m for m in matches if _safe_visible(vis_fn, m[0].GetID())]
+        if len(vis) == 1:
+            return vis[0]
+    desc = ", ".join(f"{c} ({s.GetID()})" for s, c in matches)
+    raise ValueError(f"multiple study objects named {name!r}: {desc} — hide the others or rename")
+
+
 class Backend(Protocol):
     name_prefix: str
     namespace: dict
@@ -137,6 +288,7 @@ class Backend(Protocol):
     def view_image(self) -> dict: ...
     def find_object(self, name: str): ...
     def leftovers(self) -> int: ...
+    def list_study(self) -> list[dict]: ...
     def clear_study(self) -> dict: ...
     def poisoned(self) -> bool: ...
 
@@ -177,7 +329,8 @@ class HeadlessBackend:
         return fn()
 
     def forget(self, names: list) -> dict:
-        return forget_names(self.namespace, self.geom_bindings, names)
+        return forget_names(self.namespace, self.geom_bindings, names,
+                            owned=set(self.geom_bindings), name_prefix=self.name_prefix)
 
     def display(self, names: list) -> dict:
         return {"ok": True, "shown": []}
@@ -197,6 +350,9 @@ class HeadlessBackend:
 
     def leftovers(self) -> int:
         return len(study_objects(self.namespace))
+
+    def list_study(self) -> list[dict]:
+        return list_study_inventory(self)
 
     def clear_study(self) -> dict:
         return {"ok": True, "removed": clear_study(self.namespace)}

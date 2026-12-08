@@ -2,7 +2,7 @@
 # LGPL 2.1 or later
 import math
 
-from executor.geom.helpers import _check_shape, tool, _check_sub_ids, _next_name, _publish, _resolve_axis
+from executor.geom.helpers import _check_shape, get_shape, tool, _check_sub_ids, _next_name, _publish, _resolve_axis
 
 
 @tool("make_prism", category="swept",
@@ -11,7 +11,7 @@ from executor.geom.helpers import _check_shape, tool, _check_sub_ids, _next_name
       arg_types={"dx": float, "dy": float, "dz": float})
 def tool_make_prism(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    base = executor.geom_bindings[args["base"]]
+    base, base_ref = get_shape(executor, args["base"])
     prism = geompy.MakePrismDXDYDZ(base, args["dx"], args["dy"], args["dz"])
     is_valid, msg = _check_shape(geompy, prism)
     if not is_valid:
@@ -22,7 +22,7 @@ def tool_make_prism(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakePrismDXDYDZ",
-            "args": [{"kind": "ref", "value": args["base"]},
+            "args": [base_ref,
                      {"kind": "literal", "value": args["dx"]},
                      {"kind": "literal", "value": args["dy"]},
                      {"kind": "literal", "value": args["dz"]}],
@@ -39,7 +39,7 @@ def tool_make_prism(executor, args: dict):
       arg_types={"angle_deg": float})
 def tool_make_revolution(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    base = executor.geom_bindings[args["base"]]
+    base, base_ref = get_shape(executor, args["base"])
     records = []
     axis = _resolve_axis(executor, args["axis"], records)
     angle_rad = math.radians(args["angle_deg"])
@@ -51,7 +51,7 @@ def tool_make_revolution(executor, args: dict):
     _publish(executor, rev, name)
     records.append({
         "fn": "MakeRevolution",
-        "args": [{"kind": "ref", "value": args["base"]},
+        "args": [base_ref,
                  {"kind": "ref", "value": axis},
                  {"kind": "literal", "value": angle_rad}],
         "out_vars": [name],
@@ -70,8 +70,8 @@ def tool_make_revolution(executor, args: dict):
       arg_types={})
 def tool_make_pipe(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    base = executor.geom_bindings[args["base"]]
-    path = executor.geom_bindings[args["path"]]
+    base, base_ref = get_shape(executor, args["base"])
+    path, path_ref = get_shape(executor, args["path"])
     pipe = geompy.MakePipe(base, path)
     is_valid, msg = _check_shape(geompy, pipe)
     if not is_valid:
@@ -82,8 +82,7 @@ def tool_make_pipe(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakePipe",
-            "args": [{"kind": "ref", "value": args["base"]},
-                     {"kind": "ref", "value": args["path"]}],
+            "args": [base_ref, path_ref],
             "out_vars": [name],
             "publish": [name],
         }],
@@ -136,7 +135,7 @@ def _unchanged(geompy, before, after) -> bool:
       arg_types={"thickness": float})
 def tool_make_thick_solid(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     inside = args.get("inside", False)
     # MakeThickSolid on a closed solid fails ("Offset driver failed") unless
     # some faces are removed to open it -- theFacesIDs is effectively
@@ -166,7 +165,7 @@ def tool_make_thick_solid(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeThickSolid",
-            "args": [{"kind": "ref", "value": args["shape"]},
+            "args": [shape_ref,
                      {"kind": "literal", "value": args["thickness"]},
                      {"kind": "literal", "value": faces},
                      {"kind": "literal", "value": inside}],
@@ -183,7 +182,8 @@ def tool_make_thick_solid(executor, args: dict):
       arg_types={})
 def tool_make_filling(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    contours = [executor.geom_bindings[c] for c in args["contours"]]
+    pairs = [get_shape(executor, c) for c in args["contours"]]
+    contours = [p[0] for p in pairs]
     fill = geompy.MakeFilling(contours)
     is_valid, msg = _check_shape(geompy, fill)
     if not is_valid:
@@ -194,7 +194,7 @@ def tool_make_filling(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeFilling",
-            "args": [{"kind": "list", "value": [{"kind": "ref", "value": c} for c in args["contours"]]}],
+            "args": [{"kind": "list", "value": [p[1] for p in pairs]}],
             "out_vars": [name],
             "publish": [name],
         }],

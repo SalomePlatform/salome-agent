@@ -9,7 +9,9 @@ if SalomePyQt.usePySide():
 else:
     from PyQt5.QtCore import QObject, pyqtSignal as _Signal, Qt
 
-from agent_server.backend import display_names, forget_names, hide_names
+from agent_server.backend import (
+    display_names, forget_names, hide_names, list_study_inventory,
+)
 from agent_server.limits import MAIN_THREAD_TIMEOUT, REFRESH_TIMEOUT
 from executor import geom
 
@@ -133,7 +135,8 @@ class GuiBackend:
         def _do():
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
-            r = forget_names(self.namespace, self.geom_bindings, names, erase=sg.Erase)
+            r = forget_names(self.namespace, self.geom_bindings, names, erase=sg.Erase,
+                             owned=set(self.geom_bindings), name_prefix=self.name_prefix)
             try:
                 sg.UpdateView()
             except Exception:
@@ -145,7 +148,8 @@ class GuiBackend:
         def _do():
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
-            r = display_names(self.namespace, names, sg.Display)
+            r = display_names(self.namespace, names, sg.Display,
+                              owned=set(self.geom_bindings), name_prefix=self.name_prefix)
             sg.UpdateView()
             return r
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
@@ -154,9 +158,21 @@ class GuiBackend:
         def _do():
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
-            r = hide_names(self.namespace, names, sg.Erase)
+            r = hide_names(self.namespace, names, sg.Erase,
+                           owned=set(self.geom_bindings), name_prefix=self.name_prefix)
             sg.UpdateView()
             return r
+        return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
+
+    def list_study(self):
+        def _do():
+            try:
+                import libSALOME_Swig
+                sg = libSALOME_Swig.SALOMEGUI_Swig()
+                vis = sg.IsInCurrentView
+            except Exception:
+                vis = None
+            return list_study_inventory(self, is_visible=vis)
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
 
     def view_image(self):
