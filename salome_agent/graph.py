@@ -125,7 +125,11 @@ def _amend_module(state: dict, graph, existing: list[dict] | None = None) -> str
     if existing:
         geom_objs = [o for o in existing if o.get("component") == "GEOM"]
         sh_objs = [o for o in existing if o.get("component") == "SHAPERSTUDY"]
-        if geom_objs and (any(o["name"] in text for o in geom_objs) or not sh_objs):
+        vis_geom = [o for o in geom_objs if o.get("visible") is True]
+        vis_sh = [o for o in sh_objs if o.get("visible") is True]
+        if geom_objs and (any(o["name"] in text for o in geom_objs)
+                          or (vis_geom and not vis_sh)
+                          or not sh_objs):
             return "geom"
     return "shaper"
 

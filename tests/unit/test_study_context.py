@@ -75,3 +75,14 @@ def test_amend_module_picks_geom_for_foreign_geom_when_graph_has_no_cad():
     ]
     assert _amend_module({"user_request": "fillet Box_1"}, g, existing=existing) == "geom"
     assert _amend_module({"user_request": "make a new cube"}, g, existing=[]) == "shaper"
+
+
+def test_amend_module_picks_geom_when_visible_box_is_geom_and_shaper_is_hidden():
+    g = BuildGraph()
+    existing = [
+        {"name": "Box_1", "component": "GEOM", "kind": "solid", "parent": None, "visible": True, "owned": False},
+        {"name": "Box_1_1", "component": "SHAPERSTUDY", "kind": "shape", "parent": None, "visible": False, "owned": False},
+    ]
+    assert _amend_module(
+        {"user_request": "Fillet all edges of the visible box by 2 mm"}, g, existing=existing
+    ) == "geom"
