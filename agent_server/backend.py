@@ -190,9 +190,35 @@ def _safe_visible(is_visible, entry: str):
         return False
 
 
+def evict_stale_geom(backend) -> None:
+    """Drop cached GEOM bindings whose CORBA objects no longer exist."""
+    bindings = getattr(backend, "geom_bindings", None)
+    if not isinstance(bindings, dict):
+        return
+    for name, obj in list(bindings.items()):
+        if hasattr(obj, "_non_existent"):
+            try:
+                dead = bool(obj._non_existent())
+            except Exception:
+                dead = True
+            if dead:
+                bindings.pop(name, None)
+
+
+def evict_stale(backend) -> None:
+    """Drop dead handles across GEOM, SHAPER, and SMESH caches (e.g. after
+    File -> New study in the SALOME GUI)."""
+    evict_stale_geom(backend)
+    from executor.shaper.state import evict_stale as evict_shaper
+    from executor.smesh.state import evict_stale as evict_smesh
+    evict_shaper(backend)
+    evict_smesh(backend)
+
+
 def list_study_inventory(backend, is_visible=None) -> list[dict]:
     """Walk GEOM, SHAPERSTUDY and SMESH in the study (including child groups
     and sub-meshes), skipping emptied labels."""
+    evict_stale(backend)
     study = backend.namespace["salome"].myStudy
     geompy = backend.namespace.get("geompy")
     owned = _owned_names(backend)

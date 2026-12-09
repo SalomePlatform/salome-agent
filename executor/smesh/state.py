@@ -311,24 +311,54 @@ def _attach_foreign_mesh(st: SmeshState, name: str, sobj) -> MeshInfo:
     return info
 
 
-def _mesh_alive(info: MeshInfo) -> bool:
-    if not info.foreign or info.mesh_obj is None:
+def _corba_alive(obj) -> bool:
+    if obj is None:
         return True
     try:
-        raw = info.mesh_obj.GetMesh() if hasattr(info.mesh_obj, "GetMesh") else info.mesh_obj
+        raw = obj.GetMesh() if hasattr(obj, "GetMesh") else obj
         if hasattr(raw, "_non_existent"):
             return not raw._non_existent()
-        if hasattr(info.mesh_obj, "NbNodes"):
-            info.mesh_obj.NbNodes()
     except Exception:
         return False
     return True
 
 
+def _mesh_alive(st: SmeshState, name: str, info: MeshInfo) -> bool:
+    mobj = info.mesh_obj if info.mesh_obj is not None else st.ns.get(mesh_var(info, name))
+    if mobj is None:
+        return True
+    if not _corba_alive(mobj):
+        return False
+    if info.foreign and hasattr(mobj, "NbNodes"):
+        try:
+            mobj.NbNodes()
+        except Exception:
+            return False
+    return True
+
+
+def evict_stale(executor) -> None:
+    """Drop cached SMESH meshes and geometry groups whose CORBA handles no
+    longer exist (e.g. after File -> New study in the SALOME GUI)."""
+    st = executor.__dict__.get("smesh_state")
+    if st is None:
+        return
+    for name, info in list(st.meshes.items()):
+        if not _mesh_alive(st, name, info):
+            st.meshes.pop(name, None)
+            st.ns.pop(mesh_var(info, name), None)
+            if info.netgen:
+                st.ns.pop(info.netgen, None)
+    for gname in list(st.geo_groups):
+        if not _corba_alive(st.ns.get(gname)):
+            st.geo_groups.pop(gname, None)
+            st.ns.pop(gname, None)
+
+
 def mesh_of(executor, name, *, allow_foreign: bool = True) -> MeshInfo:
     st = state(executor)
     m = st.meshes.get(name)
-    if m is not None and not _mesh_alive(m):
+    if m is not None and not _mesh_alive(st, name, m):
         st.meshes.pop(name, None)
         st.ns.pop(mesh_var(m, name), None)
         if m.netgen:

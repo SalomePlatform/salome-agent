@@ -195,3 +195,34 @@ def test_assembler_replaces_addpart_with_attach_part_helper():
     assert "def _attach_part(name):" in script
     assert "shaper_doc = _attach_part('Part_1')" in script
     assert "# note: references pre-existing objects in the open study" in script
+
+
+def test_evict_stale_clears_geom_smesh_and_shaper_after_new_study():
+    from agent_server.backend import evict_stale
+    from executor.smesh.state import GeoGroup, MeshInfo, SmeshState
+
+    b = HeadlessBackend(build_namespace=lambda live: {})
+    b.geom_bindings["sa_r1_box_1"] = SimpleNamespace(_non_existent=lambda: True)
+    b.geom_bindings["live_box"] = SimpleNamespace(_non_existent=lambda: False)
+
+    closed_doc = SimpleNamespace(isOpened=lambda: False)
+    b.shaper_state = sh_state.ShaperState({"shaper_doc": closed_doc})
+    b.shaper_state.objects["sa_r1_fillet_1"] = "solid"
+
+    dead_mesh = SimpleNamespace(_non_existent=lambda: True)
+    live_mesh = SimpleNamespace(_non_existent=lambda: False)
+    dead_grp = SimpleNamespace(_non_existent=lambda: True)
+    sm = SmeshState({"sa_r1_mesh_1": dead_mesh, "live_mesh": live_mesh, "top": dead_grp})
+    sm.meshes["sa_r1_mesh_1"] = MeshInfo("sa_r1_box_1", "geom", var="sa_r1_mesh_1")
+    sm.meshes["live_mesh"] = MeshInfo("live_box", "geom", var="live_mesh")
+    sm.geo_groups["top"] = GeoGroup("sa_r1_box_1", "geom", "face")
+    b.smesh_state = sm
+
+    evict_stale(b)
+
+    assert "sa_r1_box_1" not in b.geom_bindings
+    assert "live_box" in b.geom_bindings
+    assert "shaper_state" not in b.__dict__
+    assert "sa_r1_mesh_1" not in sm.meshes and "sa_r1_mesh_1" not in sm.ns
+    assert "live_mesh" in sm.meshes
+    assert "top" not in sm.geo_groups and "top" not in sm.ns

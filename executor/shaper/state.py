@@ -278,6 +278,29 @@ def _foreign_alive(st: ShaperState, name: str) -> bool:
     return True
 
 
+def evict_stale(executor) -> None:
+    """Drop cached SHAPER state when its Part document was closed or its
+    cached foreign features became invalid (e.g. after File -> New study)."""
+    st = executor.__dict__.get("shaper_state")
+    if st is None:
+        return
+    doc = st.ns.get("shaper_doc")
+    if doc is not None and hasattr(doc, "isOpened"):
+        try:
+            opened = bool(doc.isOpened())
+        except Exception:
+            opened = False
+        if not opened:
+            executor.__dict__.pop("shaper_state", None)
+            return
+    if any(not _foreign_alive(st, fname) for fname in list(st.foreign)):
+        for fname in list(st.foreign):
+            st.objects.pop(fname, None)
+            st.ns.pop(fname, None)
+        st.foreign.clear()
+        st.attached_part = None
+
+
 def ensure_object(executor, name) -> bool:
     """Ensure `name` is in shaper state, attaching to an existing SHAPER Part
     if `name` is a pre-existing result in the open study."""
