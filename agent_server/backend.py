@@ -330,7 +330,7 @@ class HeadlessBackend:
 
     def forget(self, names: list) -> dict:
         return forget_names(self.namespace, self.geom_bindings, names,
-                            owned=set(self.geom_bindings), name_prefix=self.name_prefix)
+                            owned=_owned_names(self), name_prefix=self.name_prefix)
 
     def display(self, names: list) -> dict:
         return {"ok": True, "shown": []}

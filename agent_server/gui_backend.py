@@ -10,7 +10,7 @@ else:
     from PyQt5.QtCore import QObject, pyqtSignal as _Signal, Qt
 
 from agent_server.backend import (
-    display_names, forget_names, hide_names, list_study_inventory,
+    _owned_names, display_names, forget_names, hide_names, list_study_inventory,
 )
 from agent_server.limits import MAIN_THREAD_TIMEOUT, REFRESH_TIMEOUT
 from executor import geom
@@ -136,7 +136,7 @@ class GuiBackend:
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
             r = forget_names(self.namespace, self.geom_bindings, names, erase=sg.Erase,
-                             owned=set(self.geom_bindings), name_prefix=self.name_prefix)
+                             owned=_owned_names(self), name_prefix=self.name_prefix)
             try:
                 sg.UpdateView()
             except Exception:
@@ -149,7 +149,7 @@ class GuiBackend:
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
             r = display_names(self.namespace, names, sg.Display,
-                              owned=set(self.geom_bindings), name_prefix=self.name_prefix)
+                              owned=_owned_names(self), name_prefix=self.name_prefix)
             sg.UpdateView()
             return r
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
@@ -159,7 +159,7 @@ class GuiBackend:
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
             r = hide_names(self.namespace, names, sg.Erase,
-                           owned=set(self.geom_bindings), name_prefix=self.name_prefix)
+                           owned=_owned_names(self), name_prefix=self.name_prefix)
             sg.UpdateView()
             return r
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
