@@ -21,7 +21,10 @@ bench = ["trimesh", "scipy", "rtree"]
 salome-agent = "salome_agent.cli:main"
 
 [tool.setuptools]
-packages = ["salome_agent", "salome_agent.nodes", "salome_agent.specialists",
-            "salome_agent.verify", "agent_server", "executor", "executor.geom",
-            "executor.shaper", "executor.smesh"]
-package-data = {"salome_agent.verify" = ["toplevel_api.json"]}
+packages = ["salome_agent", "salome_agent.nodes", "salome_agent.skills",
+            "salome_agent.specialists", "salome_agent.verify", "agent_server", "executor",
+            "executor.geom", "executor.shaper", "executor.smesh"]
+
+[tool.setuptools.package-data]
+"salome_agent.verify" = ["toplevel_api.json"]
+"salome_agent.skills" = ["*/SKILL.md"]

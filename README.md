@@ -137,6 +137,21 @@ Ctrl-C cancels the turn in progress. `--chat` cannot be combined with `--batch`.
 | `/image PATH[,PATH] [request]` | A request with reference images; with no request, it builds what they show |
 | `/quit` | Leave (Ctrl-D too) |
 
+### Teach it a procedure: skills
+
+A skill is a `SKILL.md` file that describes a tested procedure, such as an O-grid hexahedral mesh
+of a cylinder. The planner gives a skill to the stages that need it. Two skills are built in:
+`o-grid-mesh` and `hole-to-node`. To add your own, put them in a folder and name that folder in
+`SALOME_AGENT_USER_SKILLS`:
+
+```bash
+export SALOME_AGENT_USER_SKILLS=~/salome-skills   # ~/salome-skills/<name>/SKILL.md
+salome-agent --list-skills
+salome-agent "an O-grid hexa mesh of a cylinder, diameter 100, height 200"
+```
+
+See [docs/skills.md](docs/skills.md) for the file format.
+
 ### Options
 
 | Flag | What it does |
@@ -149,6 +164,7 @@ Ctrl-C cancels the turn in progress. `--chat` cannot be combined with `--batch`.
 | `--on-failure {abort,continue}` | What `--batch` does when a stage fails |
 | `--tools {hints,all}` | `hints` (default) offers the model a few tools per stage and loads more on demand; `all` offers every tool on each call |
 | `--timeout SECONDS` | Time limit for one LLM call |
+| `--list-skills` | List the built-in skills and those in `SALOME_AGENT_USER_SKILLS`, then exit ([skills](docs/skills.md)) |
 | `-v`, `-vv` | More logging; `-vv` also records every LLM call in the run's folder ([details](docs/development.md#logs-and-traces)) |
 
 ## Known limitations

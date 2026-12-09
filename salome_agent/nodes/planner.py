@@ -8,6 +8,7 @@ from salome_agent.logs import log
 from salome_agent.modules import spec_for
 from salome_agent.nodes.vision_spec import compact_spec, part_ids
 from salome_agent.repetition import loop_nudge
+from salome_agent.skills import catalogue, check_stage_skills
 
 
 _PLANNER_BASE = """You turn a natural-language SALOME request into an
@@ -144,6 +145,20 @@ face"), where it may run into earlier geometry and where it must stop, and
 what it does not build -- later stages build the rest."""
 
 
+# Told only when there are skills: the built-in ones, plus the user's
+# (SALOME_AGENT_USER_SKILLS).
+_SKILLS_HINT = """
+
+Skills are tested procedures for some kinds of job. When a skill fits the
+request, give each stage that does part of its work a "skills" list naming
+it, e.g. "skills": ["o-grid-mesh"]; that stage is handed the procedure. A
+skill in [brackets] goes only to stages of those modules, and its description
+says how its work splits into stages: follow it, even where it differs from
+the module scope above. List a skill only where it fits; most requests need
+none. The skills:
+"""
+
+
 def blank_stages(stage_plans: list[dict]) -> dict:
     return {
         i: {"module": p["module"], "status": "pending", "script": None,
@@ -153,9 +168,11 @@ def blank_stages(stage_plans: list[dict]) -> dict:
 
 
 def plan(request: str, llm, detail: str = "balanced",
-         image_spec: dict | None = None, pin_from: str | None = None) -> list[dict]:
+         image_spec: dict | None = None, pin_from: str | None = None,
+         skills: dict | None = None) -> list[dict]:
     """`pin_from` is the user's own text when `request` also carries earlier
-    requests, which may name another module."""
+    requests, which may name another module. `skills`: name -> Skill, the ones
+    the planner may hand to stages."""
     system = PLANNER_SYSTEM_PROMPT + _DETAIL_HINT.get(detail, "")
     pinned = named_cad_module(request if pin_from is None else pin_from)
     if pinned:
@@ -163,6 +180,8 @@ def plan(request: str, llm, detail: str = "balanced",
                    f'uses module "{pinned}".')
     if pinned != "geom":
         system += _SHAPER_STAGES
+    if skills:
+        system += _SKILLS_HINT + catalogue(skills)
     if image_spec:
         request = f"{request}\n\n{compact_spec(image_spec)}"
     messages = [{"role": "system", "content": system},
@@ -172,7 +191,7 @@ def plan(request: str, llm, detail: str = "balanced",
         stages = _check_parts(stages, image_spec, llm, messages)
     if pinned:
         stages = _pin(stages, pinned)
-    return stages
+    return check_stage_skills(stages, skills or {})
 
 
 def _pin(stages: list[dict], module: str) -> list[dict]:

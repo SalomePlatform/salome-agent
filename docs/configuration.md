@@ -98,6 +98,9 @@ The first two keys have no built-in default — keep them in your config.
 | `work_dir` | `.` | Where each run's folder (`<run_id>/` with `result.py`, `report.md`, logs) is written. `~` is expanded. `--work-dir` overrides it. |
 | `salome.root` | — | Path to your SALOME install. The agent itself does not use it (it talks to an already-running agent server); the live tests and `scripts/regen-toplevel-api.py` read it when `$SALOME_ROOT` is not set. |
 
+Skills are set by an environment variable, not in this file: `SALOME_AGENT_USER_SKILLS` names
+the folders that hold your `SKILL.md` files, separated as in `PATH`. See [skills](skills.md).
+
 The salome-agent-gui plugin stores its own settings (`gui.theme`, `gui.batch`, …) in a `gui` section of the same file; the agent ignores that section.
 
 `config.json` is gitignored — keep your credentials there, not in `config.example.json`.

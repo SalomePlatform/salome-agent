@@ -10,6 +10,8 @@ from salome_agent.executor_client import ServerOutdated
 from salome_agent.llm import (ReasoningTimeExceeded, RepetitionLoopDetected, StreamBudgetExceeded,
                               StreamErrorFrame, shown_url)
 from salome_agent.logs import log
+from salome_agent.skills import (load_skills, skills_block, stage_skill_names,
+                                 with_skill_tools)
 
 
 def _usage_snap(llm, client=None) -> dict | None:
@@ -477,6 +479,10 @@ def _plan_node(state: dict, config: "RunnableConfig"):
     try:
         image_spec = state.get("image_spec")
         extra = {"image_spec": image_spec} if image_spec else {}
+        skills = load_skills()
+        if skills:
+            log.info("skills: %s", ", ".join(skills))
+            extra["skills"] = skills
         stage_plans = plan(request, llm, detail, pin_from=state["user_request"], **extra)
     except Exception as e:  # noqa: BLE001
         msg = _llm_endpoint_fatal(e)
@@ -492,8 +498,9 @@ def _plan_node(state: dict, config: "RunnableConfig"):
                                "turn_outcome": {"question": question, "summary": None}},
                        goto="assemble")
     for i, p in enumerate(stage_plans):
-        log.info("  stage %d/%d [%s] %s", i + 1, len(stage_plans), p["module"],
-                 p.get("intent", ""))
+        log.info("  stage %d/%d [%s] %s%s", i + 1, len(stage_plans), p["module"],
+                 p.get("intent", ""),
+                 f" (skills: {', '.join(p['skills'])})" if p.get("skills") else "")
     update = {"plan": stage_plans, "stages": blank_stages(stage_plans), "stage_idx": 0}
     if snap0 is not None:
         pt = {k: round(v, 2) for k, v in
@@ -550,6 +557,15 @@ def _run_stage_node(state: dict, config: "RunnableConfig"):
             ids = stage_part_ids(state["plan"], idx, image_spec)
             if ids:
                 blocks.append(parts_block(image_spec, ids))
+    if stage_plan.get("skills"):
+        skills = load_skills()
+        missing = [n for n in stage_skill_names(stage_plan) if n not in skills]
+        if missing:
+            log.warning("  stage %d: no skill named %s; ignored", idx + 1, ", ".join(missing))
+        block = skills_block(stage_plan, skills)
+        if block:
+            blocks.append(block)
+        stage_plan = with_skill_tools(stage_plan, skills)
     request_block = _request_block(state)
     if request_block:
         blocks.append(request_block)

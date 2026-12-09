@@ -50,7 +50,9 @@ def _edit_plan_in_editor(plan):
 def _render_plan(payload, stream):
     stream.write("\nProposed plan:\n")
     for i, s in enumerate(payload.get("plan") or [], 1):
-        stream.write(f"  {i}. [{s.get('module', '?')}] {s.get('intent', '')}\n")
+        skills = s.get("skills")
+        note = f" (skills: {', '.join(map(str, skills))})" if isinstance(skills, list) and skills else ""
+        stream.write(f"  {i}. [{s.get('module', '?')}] {s.get('intent', '')}{note}\n")
     stream.flush()
 
 

@@ -7,9 +7,13 @@ import sys
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="salome-agent")
-    parser.add_argument("request",
+    parser.add_argument("request", nargs="?",
                         help="what to build, in plain words (quote it), e.g. "
                              "\"a 10 mm cube with a 3 mm hole through it\"")
+    parser.add_argument("--list-skills", action="store_true",
+                        help="list the skills the planner can hand to stages (the "
+                             "built-in ones and those in the folders named by "
+                             "SALOME_AGENT_USER_SKILLS), then exit")
     parser.add_argument("--images", default=None, metavar="PATH,PATH,...",
                         help="comma-separated reference image(s) (PNG/JPEG/WEBP/GIF/BMP) "
                              "the generated CAD should match -- e.g. several views/plans "
@@ -47,7 +51,25 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--chat", action="store_true",
                         help="after the first result, keep talking to the agent in a "
                              "REPL (needs a SALOME session)")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.request is None and not args.list_skills:
+        parser.error("the following arguments are required: request")
+    return args
+
+
+def list_skills(stream=None) -> int:
+    from salome_agent.skills import ENV_VAR, load_skills
+
+    stream = stream or sys.stdout
+    skills = load_skills()
+    stream.write(f"{ENV_VAR}: {os.environ.get(ENV_VAR) or '(not set)'}\n")
+    if not skills:
+        stream.write("no skills\n")
+    for s in skills.values():
+        where = f" [{', '.join(s.modules)}]" if s.modules else ""
+        origin = "built-in" if s.builtin else s.path
+        stream.write(f"\n{s.name}{where}  ({origin})\n  {s.description}\n")
+    return 0
 
 
 # Recognised by content, not extension: the host's mimetypes table varies
@@ -189,6 +211,8 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parse_args(argv if argv is not None else sys.argv[1:])
     setup_logging(args.verbose)
+    if args.list_skills:
+        return list_skills()
 
     if args.chat and args.batch:
         log.error("--chat is interactive; it cannot be combined with --batch")
