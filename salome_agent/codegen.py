@@ -33,6 +33,11 @@ def _refs_in(arg: dict) -> set[str]:
 
 def _reachable(call_log: list[dict], result_names: list[str]) -> set[str]:
     wanted = set(result_names)
+    for call in call_log:
+        if call.get("keep"):
+            wanted |= set(call.get("out_vars") or ())
+            if call.get("recv"):
+                wanted.add(call["recv"])
     changed = True
     while changed:
         changed = False

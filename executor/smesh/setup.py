@@ -1,7 +1,8 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
 from executor.smesh.state import (
-    MeshInfo, group_ref, mesh_of, new_name, record, run, shape_ref, state, tool)
+    MeshInfo, bind_records, group_ref, mesh_of, mesh_var, new_name, record,
+    require_shape, run, shape_ref, state, tool)
 
 
 @tool("create_mesh", category="setup",
@@ -16,7 +17,7 @@ def tool_create_mesh(executor, args: dict):
     m = new_name(executor, "mesh")
     code = f"{m} = smesh.Mesh({expr}, {m!r})"
     run(st, code)
-    st.meshes[m] = MeshInfo(shape, owner)
+    st.meshes[m] = MeshInfo(shape, owner, var=m)
     return {"ok": True, "records": [record("Mesh", code, out=[m], refs=[shape])],
             "name": m, "shape": shape}
 
@@ -163,10 +164,12 @@ _PRESET_DIMS = {"mesh_tetra": (3,), "mesh_surface": (2,), "mesh_hexa": (1, 2, 3)
 def _preset(executor, args: dict, setup: str, dim: int, build) -> dict:
     m = args.get("mesh")
     info = mesh_of(executor, m)
-    code = build(m, args)
-    if info.setup is not None:
-        code = RESET_CODE.format(m=m) + "\n" + code
-    netgen = f"{m}_netgen" if setup in ("mesh_tetra", "mesh_surface") else None
+    require_shape(info, m)
+    v = mesh_var(info, m)
+    code = build(v, args)
+    if info.setup is not None or info.foreign:
+        code = RESET_CODE.format(m=v) + "\n" + code
+    netgen = f"{v}_netgen" if setup in ("mesh_tetra", "mesh_surface") else None
     # The reset removes the NETGEN local sizes with the rest: a NETGEN preset
     # sets them again, any other drops them and says so.
     kept, dropped = (info.local_sizes, []) if netgen else ({}, list(info.local_sizes))
@@ -175,10 +178,13 @@ def _preset(executor, args: dict, setup: str, dim: int, build) -> dict:
     st = state(executor)
     run(st, code)
     info.setup, info.dim, info.netgen, info.local_sizes = setup, dim, netgen, dict(kept)
+    info.netgen_hyp_name = None
+    info.netgen_bound_emitted = True
+    info.existing_hypotheses = []
     info.count_rule = None
-    info.algos = {(d, None): f"{m}_a{d}" for d in _PRESET_DIMS[setup]}
-    r = {"ok": True, "records": [record(setup, code, recv=m, refs=list(kept))], "mesh": m,
-         "setup": setup}
+    info.algos = {(d, None): f"{v}_a{d}" for d in _PRESET_DIMS[setup]}
+    recs = bind_records(info, m) + [record(setup, code, recv=v, refs=list(kept))]
+    r = {"ok": True, "records": recs, "mesh": m, "setup": setup}
     if dropped:
         r["dropped_local_sizes"] = dropped
     return r
@@ -259,6 +265,8 @@ def _on(executor, on) -> list:
 def tool_set_algorithm(executor, args: dict):
     m, algorithm = args.get("mesh"), args.get("algorithm")
     info = mesh_of(executor, m)
+    require_shape(info, m)
+    v = mesh_var(info, m)
     if algorithm not in ALGORITHMS:
         raise ValueError(f"algorithm must be one of {', '.join(ALGORITHMS)}")
     dim = ALGORITHMS[algorithm][0]
@@ -267,8 +275,8 @@ def tool_set_algorithm(executor, args: dict):
     st = state(executor)
     lines, refs = [], []
     for g in _on(executor, args.get("on")):
-        var = f"{m}_a{dim}" if g is None else f"{m}_a{dim}_{g}"
-        lines.append(algorithm_code(var, m, algorithm, group_ref(executor, g)[0] if g else None))
+        var = f"{v}_a{dim}" if g is None else f"{v}_a{dim}_{g}"
+        lines.append(algorithm_code(var, v, algorithm, group_ref(executor, g)[0] if g else None))
         info.algos[(dim, g)] = var
         if g is not None:
             info.submeshes[g] = var
@@ -278,8 +286,8 @@ def tool_set_algorithm(executor, args: dict):
     info.setup = info.setup or "custom"
     info.count_rule = None
     info.dim = max(info.dim or 0, dim) if args.get("on") is None else info.dim
-    return {"ok": True, "records": [record("set_algorithm", code, recv=m, refs=refs)],
-            "mesh": m}
+    recs = bind_records(info, m) + [record("set_algorithm", code, recv=v, refs=refs)]
+    return {"ok": True, "records": recs, "mesh": m}
 
 
 @tool("set_hypothesis", category="setup",
@@ -298,6 +306,8 @@ def tool_set_algorithm(executor, args: dict):
 def tool_set_hypothesis(executor, args: dict):
     m, kind = args.get("mesh"), args.get("kind")
     info = mesh_of(executor, m)
+    require_shape(info, m)
+    v = mesh_var(info, m)
     if kind not in HYPOTHESES:
         raise ValueError(f"kind must be one of {', '.join(HYPOTHESES)}")
     dim = HYPOTHESES[kind][0]
@@ -317,8 +327,8 @@ def tool_set_hypothesis(executor, args: dict):
     except AttributeError:
         raise ValueError(f"the dimension-{dim} algorithm there does not take {kind}") from None
     info.count_rule = None
-    return {"ok": True, "records": [record("set_hypothesis", code, recv=m, refs=refs)],
-            "mesh": m}
+    recs = bind_records(info, m) + [record("set_hypothesis", code, recv=v, refs=refs)]
+    return {"ok": True, "records": recs, "mesh": m}
 
 
 def prism_code(m: str, end_expr: str, args: dict) -> str:
@@ -346,9 +356,10 @@ def tool_mesh_prism(executor, args: dict):
     gexpr = group_ref(executor, end)[0]
     r = _preset(executor, args, "mesh_prism", 3, lambda m, a: prism_code(m, gexpr, a))
     info = mesh_of(executor, args["mesh"])
-    info.submeshes[end] = f"{args['mesh']}_a1_end"
-    info.algos[(1, end)] = f"{args['mesh']}_a1_end"
-    info.algos[(2, end)] = f"{args['mesh']}_a2_end"
+    v = mesh_var(info, args["mesh"])
+    info.submeshes[end] = f"{v}_a1_end"
+    info.algos[(1, end)] = f"{v}_a1_end"
+    info.algos[(2, end)] = f"{v}_a2_end"
     info.count_rule = ("layers", args["layers"])
-    r["records"][0]["args"] = [{"kind": "expr", "value": "", "refs": [end]}]
+    r["records"][-1]["args"] = [{"kind": "expr", "value": "", "refs": [end]}]
     return r

@@ -41,7 +41,7 @@ def format_study_context(objects: list[dict], *, max_hidden: int = 30) -> str:
     unknown = [o for o in objects if o.get("visible") is None]
     hidden = [o for o in objects if o.get("visible") is False]
 
-    lines = ["Objects already in the study (not built by this conversation; read-only):"]
+    lines = ["Objects already in the study (not built by this conversation):"]
     for o in visible + unknown:
         lines.append(_fmt_entry(o))
     for o in hidden[:max_hidden]:

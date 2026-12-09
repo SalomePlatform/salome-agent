@@ -1,6 +1,6 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-"""Live SALOME verification for Phase 1 existing-study support (#362 / #455).
+"""Live SALOME verification for Phase 1 & Phase 2 existing-study support (#362 / #455).
 
 Creates pre-existing objects outside the agent session (via `--allow-run`),
 then connects a fresh ExecutorClient (which resets all session bindings) and
@@ -10,9 +10,11 @@ verifies:
   and emit `find_object("...", "GEOM")` without taking ownership
 - SMESH tools (`create_mesh`, `mesh_tetra`, `compute`, `name_subshapes`) work on
   foreign GEOM and SHAPERSTUDY boxes
-- SMESH read-only tools (`mesh_info`, `export_mesh`) work on a foreign SMESH mesh,
-  while mutating tools refuse it
-- `forget` never removes foreign objects
+- SMESH in-place editing works on a foreign SMESH mesh (`mesh_info` with shape +
+  hypotheses, `local_size`, `group_on_geometry`, `compute`, `mesh_hexa`,
+  `convert_to_quadratic`, `clear_mesh`, `export_mesh`) and emits one binding
+- Geometry-less imported MED meshes allow inspection/clear/export and refuse geometry ops
+- `forget` and session reset never remove foreign objects
 """
 import json
 import os
@@ -107,29 +109,83 @@ um.Compute()
             rc = c.call_tool("compute", {"mesh": mname}, module="smesh")
             assert rc["ok"] and rc["computed"] and rc["volumes"] > 0, rc
 
-        # 5. SMESH: inspect + export foreign UserMesh, refuse mutating clear_mesh
+        # 5. SMESH Phase 2: inspect, edit in place, recompute, and export foreign UserMesh
         r_info = c.call_tool("mesh_info", {"mesh": "UserMesh"}, module="smesh")
         assert r_info["ok"] and r_info["nodes"] > 0 and r_info["volumes"] > 0, r_info
+        assert r_info["shape"] == "UserBox"
+        assert any("NETGEN_Parameters" in h for h in r_info.get("hypotheses", []))
+        tetras_before = r_info["tetra"]
+
+        r_sub = c.call_tool("get_subshapes", {"shape": "UserBox", "sub_type": "face",
+                                              "where": {"sorted_by": "z", "take": "max", "count": 1}},
+                            module="smesh")
+        assert r_sub["ok"] and len(r_sub["subshapes"]) == 1, r_sub
+        top_id = r_sub["subshapes"][0]["id"]
+        r_nam = c.call_tool("name_subshapes", {"shape": "UserBox", "ids": [top_id], "name": "top_face"},
+                            module="smesh")
+        assert r_nam["ok"], r_nam
+
+        r_loc = c.call_tool("local_size", {"mesh": "UserMesh", "on": ["top_face"], "size": 2.0},
+                            module="smesh")
+        assert r_loc["ok"], r_loc
+        assert [r["fn"] for r in r_loc["records"]] == ["AttachMesh", "AttachNetgen", "local_size"]
+
+        r_grp = c.call_tool("group_on_geometry", {"mesh": "UserMesh", "group": "top_face"},
+                            module="smesh")
+        assert r_grp["ok"], r_grp
+
+        r_cmp = c.call_tool("compute", {"mesh": "UserMesh"}, module="smesh")
+        assert r_cmp["ok"] and r_cmp["computed"] and r_cmp["tetra"] > tetras_before, r_cmp
+        assert r_cmp["groups"].get("top_face", 0) > 0
+
+        # Replace preset in place on UserMesh (NETGEN -> structured hexa 4x4x4 = 64)
+        r_hex = c.call_tool("mesh_hexa", {"mesh": "UserMesh", "segments": 4}, module="smesh")
+        assert r_hex["ok"], r_hex
+        r_cmp2 = c.call_tool("compute", {"mesh": "UserMesh"}, module="smesh")
+        assert r_cmp2["ok"] and r_cmp2["hexa"] == 64 and r_cmp2["tetra"] == 0, r_cmp2
+
+        r_quad = c.call_tool("convert_to_quadratic", {"mesh": "UserMesh"}, module="smesh")
+        assert r_quad["ok"], r_quad
 
         r_exp = c.call_tool("export_mesh", {"mesh": "UserMesh", "format": "med"}, module="smesh")
         assert r_exp["ok"] and os.path.exists(r_exp["path"]), r_exp
 
         r_clr = c.call_tool("clear_mesh", {"mesh": "UserMesh"}, module="smesh")
-        assert not r_clr["ok"] and "existing mesh not built in this session" in r_clr["error"]
+        assert r_clr["ok"], r_clr
 
-        # 6. Ownership guard: forget never deletes UserBox
-        rf = c.forget(["UserBox", tr_name])
-        assert tr_name in rf["removed"] and "UserBox" not in rf["removed"]
+        # 6. Ownership guard: forget never deletes UserBox or UserMesh
+        rf = c.forget(["UserBox", "UserMesh", tr_name])
+        assert tr_name in rf["removed"]
+        assert "UserBox" not in rf["removed"] and "UserMesh" not in rf["removed"]
         inv2 = {o["name"]: o for o in c.list_study()["objects"]}
-        assert "UserBox" in inv2 and tr_name not in inv2
+        assert "UserBox" in inv2 and "UserMesh" in inv2 and tr_name not in inv2
 
-        # 7. Verify generated result.py references UserBox via find_object
+        # 7. Verify generated result.py references UserBox and UserMesh via find_object
         g = BuildGraph()
-        g.requests.append("translate UserBox")
-        bid = g.add_block(0, "stage 1/1: geom", "geom", [tr_name])
+        g.requests.append("translate UserBox and refine UserMesh")
+        bid = g.add_block(0, "stage 1/2: geom", "geom", [tr_name])
         g.append(bid, "translate", {"shape": "UserBox", "dx": 5.0}, r_tr["records"], 0, module="geom")
+        bid2 = g.add_block(0, "stage 2/2: smesh", "smesh", ["UserMesh"])
+        g.append(bid2, "name_subshapes", {"shape": "UserBox", "ids": [top_id], "name": "top_face"},
+                 r_nam["records"], 0, module="smesh")
+        g.append(bid2, "local_size", {"mesh": "UserMesh", "on": ["top_face"], "size": 2.0},
+                 r_loc["records"], 0, module="smesh")
+        g.append(bid2, "group_on_geometry", {"mesh": "UserMesh", "group": "top_face"},
+                 r_grp["records"], 0, module="smesh")
+        g.append(bid2, "compute", {"mesh": "UserMesh"}, r_cmp["records"], 0, module="smesh")
         script = render_script(g, "ag1")
         assert 'find_object("UserBox", "GEOM")' in script
+        assert script.count('UserMesh = smesh.Mesh(find_object("UserMesh", "SMESH"))') == 1
+        assert "UserMesh_netgen.SetLocalSizeOnShape(" in script
+        assert "UserMesh.Compute()" in script
         assert "def find_object(name, component=None):" in script
     finally:
         c.shutdown()
+
+    # 8. Session reset must not delete foreign UserMesh from the study
+    c2 = _fresh_client("ag2", run_dir=str(tmp_path))
+    try:
+        inv3 = {o["name"]: o for o in c2.list_study()["objects"]}
+        assert "UserMesh" in inv3 and inv3["UserMesh"]["owned"] is False
+    finally:
+        c2.shutdown()

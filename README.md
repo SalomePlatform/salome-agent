@@ -40,12 +40,13 @@ visible in the viewer:
 - **GEOM objects** can be measured, checked, transformed, filleted, cut/fused, or meshed in SMESH.
 - **SHAPERSTUDY objects** can be meshed in SMESH (and their existing groups used); CAD edits on
   existing SHAPER parts are not supported yet.
-- **SMESH meshes** can be inspected (`mesh_info`, `check_quality`) and exported (`export_mesh`);
-  in-place mesh editing is not supported yet.
+- **SMESH meshes** can be inspected (`mesh_info`, `check_quality`), edited in place (change
+  algorithm/sizing, add local sizes, edge segments, viscous layers, mesh groups, convert to
+  quadratic, clear, recompute), and exported (`export_mesh`). Imported meshes without underlying
+  geometry support inspection, clearing, quadratic conversion, and export.
 
-Pre-existing objects are treated as read-only and are never deleted by `/undo` or cleanup;
-`result.py` looks them up by name in the open study (`find_object(..., component)` /
-`_shaper_shape(...)`).
+Pre-existing objects are never deleted by `/undo` or cleanup; `result.py` looks them up by name
+in the open study (`find_object(..., component)` / `_shaper_shape(...)`).
 
 ## Quick start
 

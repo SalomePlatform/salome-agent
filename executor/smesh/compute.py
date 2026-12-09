@@ -2,7 +2,9 @@
 # LGPL 2.1 or later
 import math
 
-from executor.smesh.state import MAX_ELEMENTS, evaluate, mesh_of, record, shape_ref, state, tool
+from executor.smesh.state import (
+    MAX_ELEMENTS, bind_records, evaluate, mesh_of, mesh_var, record,
+    require_shape, shape_ref, state, tool)
 
 
 def geom_copy(st, obj):
@@ -77,8 +79,12 @@ def failure_line(f: dict) -> str:
 
 
 def _mesh(st, name, info=None):
-    if info is not None and getattr(info, "foreign", False):
-        return info.mesh_obj
+    if info is not None:
+        v = mesh_var(info, name)
+        if v in st.ns:
+            return st.ns[v]
+        if getattr(info, "mesh_obj", None) is not None:
+            return info.mesh_obj
     return st.ns[name]
 
 
@@ -134,9 +140,10 @@ def shape_bbox(executor, name: str) -> list:
 def predicted(executor, name: str) -> "int | None":
     st = state(executor)
     info = mesh_of(executor, name)
+    require_shape(info, name)
     rule = info.count_rule
-    bbox = shape_bbox(executor, info.shape) if rule and rule[0] == "grid" else None
-    return count(evaluated(st, _mesh(st, name)), info.dim, rule, bbox)
+    bbox = shape_bbox(executor, info.shape) if rule and rule[0] == "grid" and info.shape else None
+    return count(evaluated(st, _mesh(st, name, info)), info.dim, rule, bbox)
 
 
 UNPREDICTED = "SMESH cannot predict the element count of this setup before meshing"
@@ -174,24 +181,56 @@ def quality(st, m, criterion: str) -> "dict | None":
     return {"min": round(lo, 4), "max": round(hi, 4)}
 
 
-def measure_mesh(executor, name: str, *, allow_foreign: bool = False) -> dict:
+def _describe_hypotheses(m) -> list[str]:
+    if not hasattr(m, "GetHypothesisList") or not hasattr(m, "GetShape"):
+        return []
+    try:
+        shp = m.GetShape()
+        if shp is None:
+            return []
+        hyps = list(m.GetHypothesisList(shp) or ())
+    except Exception:
+        return []
+    out = []
+    for h in hyps:
+        hname = h.GetName() if hasattr(h, "GetName") else type(h).__name__
+        if "NETGEN_Parameters" in hname and hasattr(h, "GetMaxSize"):
+            try:
+                out.append(f"{hname}(max_size={h.GetMaxSize()}, min_size={h.GetMinSize()})")
+                continue
+            except Exception:
+                pass
+        out.append(hname)
+    return out
+
+
+def measure_mesh(executor, name: str, *, allow_foreign: bool = True) -> dict:
     st = state(executor)
     info = mesh_of(executor, name, allow_foreign=allow_foreign)
     m = _mesh(st, name, info)
     smesh = st.ns["smesh"]
     out = counts(st, m)
-    if not info.foreign:
-        props = shape_props(executor, info.shape)
-        out["shape_area"], out["shape_volume"] = props["area"], props["volume"]
+    if info.shape:
+        try:
+            props = shape_props(executor, info.shape)
+            out["shape_area"], out["shape_volume"] = props["area"], props["volume"]
+        except (LookupError, ValueError):
+            pass
     out["volume"] = round(smesh.GetVolume(m), 4) if out["volumes"] else 0.0
     out["area"] = round(smesh.GetArea(m), 4) if out["faces"] else 0.0
     out["quality"] = {k: q for k in _REPLY_QUALITY if (q := quality(st, m, k))}
     if info.foreign:
+        out["shape"] = info.shape or None
+        hyps = _describe_hypotheses(m) if info.has_shape else []
+        if hyps:
+            out["hypotheses"] = hyps
         out["groups"] = {g.GetName(): g.Size() for g in (m.GetGroups() if hasattr(m, "GetGroups") else [])}
         out["group_notes"] = {}
-        out["errors"] = []
+        out["errors"] = ([failure_line(f) for f in failures(st, info, m)]
+                         if info.has_shape and hasattr(m, "GetComputeErrors") else [])
         return out
-    out["groups"] = {g: st.ns[f"{name}_{g}"].Size() for g in info.groups}
+    v = mesh_var(info, name)
+    out["groups"] = {g: st.ns[f"{v}_{g}"].Size() for g in info.groups}
     notes = {g: group_note(element, out["groups"][g], out, _areas(executor, st, name, g))
              for g, element in info.groups.items()}
     out["group_notes"] = {g: n for g, n in notes.items() if n}
@@ -243,7 +282,7 @@ def mesh_status(info: dict, dim) -> dict:
         notes = info.get("group_notes") or {}
         return bad(", ".join(f"{g} is {notes[g]}" if g in notes else f"{g} is empty"
                              for g in empty))
-    if dim == 3:
+    if dim == 3 and info.get("shape_volume"):
         off = volume_off(info["volume"], info["shape_volume"])
         if off is not None and off > 0.01:
             return {"status": "misses_check",
@@ -279,14 +318,17 @@ def tool_compute(executor, args: dict):
     st = state(executor)
     name = args.get("mesh")
     info = mesh_of(executor, name)
+    require_shape(info, name)
     if info.setup is None:
         raise ValueError(f"{name} has no setup yet: call mesh_tetra, mesh_hexa, ... first")
-    m = _mesh(st, name)
+    v = mesh_var(info, name)
+    m = _mesh(st, name, info)
     n = predicted(executor, name)
     if n is not None and n > MAX_ELEMENTS:
         return {"ok": False, "error": cap_refusal(n, MAX_ELEMENTS)}
     done = bool(m.Compute())
-    out = {"ok": True, "records": [record("Compute", f"{name}.Compute()", recv=name)],
+    recs = bind_records(info, name) + [record("Compute", f"{v}.Compute()", recv=v)]
+    out = {"ok": True, "records": recs,
            "mesh": name, "computed": done, **measure_mesh(executor, name)}
     if n is None:
         out["note"] = UNPREDICTED + f": computed without the {_spaced(MAX_ELEMENTS)} element limit"
