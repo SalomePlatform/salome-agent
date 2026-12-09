@@ -339,6 +339,13 @@ def ensure_object(executor, name) -> bool:
                     m.moduleDocument().removeFeature(old_part)
                 except Exception:
                     pass
+            try:
+                import ModelAPI
+                sess = ModelAPI.ModelAPI_Session.get()
+                if hasattr(sess, "setActiveDocument"):
+                    sess.setActiveDocument(pdoc)
+            except Exception:
+                pass
         st.ns["shaper_doc"] = pdoc
         st.attached_part = part_name
     elif st.attached_part != part_name:
