@@ -311,9 +311,29 @@ def _attach_foreign_mesh(st: SmeshState, name: str, sobj) -> MeshInfo:
     return info
 
 
+def _mesh_alive(info: MeshInfo) -> bool:
+    if not info.foreign or info.mesh_obj is None:
+        return True
+    try:
+        raw = info.mesh_obj.GetMesh() if hasattr(info.mesh_obj, "GetMesh") else info.mesh_obj
+        if hasattr(raw, "_non_existent"):
+            return not raw._non_existent()
+        if hasattr(info.mesh_obj, "NbNodes"):
+            info.mesh_obj.NbNodes()
+    except Exception:
+        return False
+    return True
+
+
 def mesh_of(executor, name, *, allow_foreign: bool = True) -> MeshInfo:
     st = state(executor)
     m = st.meshes.get(name)
+    if m is not None and not _mesh_alive(m):
+        st.meshes.pop(name, None)
+        st.ns.pop(mesh_var(m, name), None)
+        if m.netgen:
+            st.ns.pop(m.netgen, None)
+        m = None
     if m is not None:
         if not allow_foreign and m.foreign:
             raise ValueError(f"{name} is an existing mesh not built in this session")

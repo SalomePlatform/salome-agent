@@ -445,6 +445,28 @@ def test_foreign_mesh_preset_replacement_and_group_replace():
     assert r_clr["ok"] is True and wrapper.cleared is True
 
 
+def test_foreign_mesh_stale_corba_handle_evicts_and_reattaches():
+    box = _FakeGeomObj()
+    old_wrapper = _FakeMesh(shape=box, has_shape=True)
+    old_wrapper.NbVolumes = lambda: 50
+    new_wrapper = _FakeMesh(shape=None, has_shape=False)
+    new_wrapper.NbVolumes = lambda: 12
+    b, _ = _backend([
+        ("Mesh_1", "SMESH", "0:1:3:1", object()),
+    ], mesh_wrapper=old_wrapper)
+
+    r1 = call_tool(b, "mesh_info", {"mesh": "Mesh_1"})
+    assert r1["ok"] is True and r1["volumes"] == 50
+
+    # Simulate File -> New study: old CORBA handle becomes non-existent, study now holds new_wrapper.
+    old_wrapper._non_existent = lambda: True
+    b.namespace["smesh"].Mesh = lambda obj: new_wrapper
+
+    r2 = call_tool(b, "mesh_info", {"mesh": "Mesh_1"})
+    assert r2["ok"] is True and r2["volumes"] == 12
+    assert b.smesh_state.meshes["Mesh_1"].has_shape is False
+
+
 def test_foreign_mesh_without_geometry_allows_non_geom_tools_only(tmp_path):
     wrapper = _FakeMesh(shape=None, has_shape=False)
     b, _ = _backend([("ImportedMesh", "SMESH", "0:1:3:1", object())], tmp_path=tmp_path, mesh_wrapper=wrapper)

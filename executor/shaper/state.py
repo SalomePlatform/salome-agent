@@ -258,6 +258,26 @@ def _find_part_with_object(name: str):
     return None
 
 
+def _foreign_alive(st: ShaperState, name: str) -> bool:
+    if name not in st.foreign:
+        return True
+    obj = st.ns.get(name)
+    if not isinstance(obj, _ForeignFeature):
+        return False
+    feat = obj._feat
+    if not hasattr(feat, "data"):
+        return True
+    try:
+        data = feat.data()
+        if data is None:
+            return False
+        if hasattr(data, "isValid") and not data.isValid():
+            return False
+    except Exception:
+        return False
+    return True
+
+
 def ensure_object(executor, name) -> bool:
     """Ensure `name` is in shaper state, attaching to an existing SHAPER Part
     if `name` is a pre-existing result in the open study."""
@@ -267,6 +287,12 @@ def ensure_object(executor, name) -> bool:
         st = state(executor)
     except ImportError:
         return False
+    if name in st.objects and not _foreign_alive(st, name):
+        for fname in list(st.foreign):
+            st.objects.pop(fname, None)
+            st.ns.pop(fname, None)
+        st.foreign.clear()
+        st.attached_part = None
     if name in st.objects or name in st.sketches:
         return True
     try:

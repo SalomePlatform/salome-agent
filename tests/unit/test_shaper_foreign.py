@@ -104,6 +104,46 @@ def test_attach_part_survives_delete_node_and_deduplicates_across_blocks():
     assert "chamfer_1 = model.addChamfer" in script_after
 
 
+def test_ensure_object_reattaches_when_cached_foreign_feature_is_stale(monkeypatch):
+    valid_flag = [True]
+    r_old = _fake_res("Box_1_1", "SOLID")
+    f_old = SimpleNamespace(
+        getKind=lambda: "Box",
+        results=lambda: [r_old],
+        data=lambda: SimpleNamespace(name=lambda: "Box_1", isValid=lambda: valid_flag[0]),
+    )
+    pdoc_old = SimpleNamespace(allFeatures=lambda: [f_old])
+    pf_old = _fake_feat("Part", "Part_1", [])
+
+    r_new = _fake_res("Box_1_1", "SOLID")
+    f_new = SimpleNamespace(
+        getKind=lambda: "Box",
+        results=lambda: [r_new],
+        data=lambda: SimpleNamespace(name=lambda: "Box_1", isValid=lambda: True),
+    )
+    pdoc_new = SimpleNamespace(allFeatures=lambda: [f_new])
+    pf_new = _fake_feat("Part", "Part_1", [])
+
+    b, st, _ = _backend_with_shaper_state(pdoc_old, "Part_1", pf_old)
+    current = [("Part_1", pdoc_old, pf_old)]
+    monkeypatch.setattr(sh_state, "_find_part_with_object", lambda n: current[0] if n == "Box_1_1" else None)
+    monkeypatch.setattr(sh_state, "model", lambda: SimpleNamespace(
+        begin=lambda: None, end=lambda: None,
+        moduleDocument=lambda: SimpleNamespace(removeFeature=lambda f: None),
+    ))
+
+    assert sh_state.ensure_object(b, "Box_1_1") is True
+    assert st.ns["shaper_doc"] is pdoc_old
+
+    # Simulate File -> New study: old feature becomes invalid, new Part_1 exists.
+    valid_flag[0] = False
+    current[0] = ("Part_1", pdoc_new, pf_new)
+
+    assert sh_state.ensure_object(b, "Box_1_1") is True
+    assert st.ns["shaper_doc"] is pdoc_new
+    assert st.ns["Box_1_1"]._feat is f_new
+
+
 def test_ensure_object_refuses_foreign_part_after_building_in_new_part(monkeypatch):
     r_box = _fake_res("Box_1_1", "SOLID")
     f_box = _fake_feat("Box", "Box_1", [r_box])
