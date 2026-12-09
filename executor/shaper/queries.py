@@ -2,13 +2,15 @@
 # LGPL 2.1 or later
 from executor.shaper.features import _unknown
 from executor.shaper.state import (
-    CONSTRUCTION, measure, publish_study, record, results_of, run, shape_status, state, tool,
-    transaction,
+    CONSTRUCTION, ensure_object, measure, publish_study, record, results_of, run,
+    shape_status, state, tool, transaction,
 )
 
 
 def _feature(executor, name) -> str:
     st = state(executor)
+    if name not in st.sketches and name not in st.objects:
+        ensure_object(executor, name)
     if name in st.sketches:
         raise ValueError(f"{name!r} is a sketch — make a face or a solid from it first")
     if name not in st.objects:
@@ -128,6 +130,10 @@ def tool_basic_properties(executor, args: dict):
 def _display(executor, name, fn: str, call: str) -> dict:
     name = _feature(executor, name)
     st = state(executor)
+    if name in st.foreign:
+        raise ValueError(
+            f"{name} is an existing SHAPER object not built in this session; "
+            "display changes on pre-existing objects are not supported")
     if st.objects[name] in CONSTRUCTION:
         raise ValueError(f"{name!r} is a construction {st.objects[name]}; colour a shape")
     code = f"for _r in _looks({name}):\n    _r.{call}"

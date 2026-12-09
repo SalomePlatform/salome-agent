@@ -140,9 +140,10 @@ def _owned_names(backend) -> set[str]:
     names = set(getattr(backend, "geom_bindings", {}) or ())
     sh = backend.__dict__.get("shaper_state") if hasattr(backend, "__dict__") else None
     if sh is not None:
-        names.update(getattr(sh, "objects", {}) or ())
+        sh_foreign = getattr(sh, "foreign", set()) or set()
+        names.update(k for k in (getattr(sh, "objects", {}) or ()) if k not in sh_foreign)
         names.update(getattr(sh, "sketches", {}) or ())
-        names.update(getattr(sh, "groups", {}) or ())
+        names.update(k for k in (getattr(sh, "groups", {}) or ()) if k not in sh_foreign)
     sm = backend.__dict__.get("smesh_state") if hasattr(backend, "__dict__") else None
     if sm is not None:
         names.update(k for k, v in (getattr(sm, "meshes", {}) or {}).items()

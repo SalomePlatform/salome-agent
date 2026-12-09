@@ -4,7 +4,7 @@ import math
 
 from executor.shaper.features import _build
 from executor.shaper.state import (
-    PUBLISH_LINE, construction_info, new_name, offset_plane, state, tool,
+    PUBLISH_LINE, construction_info, ensure_object, new_name, offset_plane, state, tool,
 )
 
 _AXES = ("OX", "OY", "OZ")
@@ -49,6 +49,8 @@ def _point(executor, value, var: str, what: str) -> tuple[str, str, list, tuple]
         code = (f"{var} = model.addPoint(shaper_doc, {', '.join(repr(v) for v in xyz)})\n"
                 + PUBLISH_LINE.format(var=var, name=var) + "\n")
         return f'model.selection("VERTEX", {var!r})', code, [], (var,)
+    if isinstance(value, str) and value not in st.objects and value not in st.sketches:
+        ensure_object(executor, value)
     if st.objects.get(value) == "point":
         return f'model.selection("VERTEX", {value!r})', "", [value], ()
     if value in st.objects or value in st.sketches:
@@ -88,6 +90,8 @@ def _axis(executor, value, what: str = "axis") -> tuple[str, list]:
     if value in _AXES:
         return f'model.selection("EDGE", "PartSet/{value}")', []
     st = state(executor)
+    if value not in st.objects and value not in st.sketches:
+        ensure_object(executor, value)
     if st.objects.get(value) == "axis":
         return f'model.selection("EDGE", {value!r})', [value]
     if value in st.objects or value in st.sketches:

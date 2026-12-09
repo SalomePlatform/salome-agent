@@ -485,9 +485,7 @@ def _plan_node(state: dict, config: "RunnableConfig"):
     log.info("planning... (plan_detail=%s)", detail)
     snap0 = _usage_snap(llm)
     t0 = time.monotonic()
-    from salome_agent.study_context import (
-        fetch_existing_study, format_study_context, shaperstudy_cad_refusal,
-    )
+    from salome_agent.study_context import fetch_existing_study, format_study_context
     existing_study = fetch_existing_study(client)
     study_ctx = format_study_context(existing_study)
     request = state["user_request"]
@@ -510,12 +508,6 @@ def _plan_node(state: dict, config: "RunnableConfig"):
         log.error("%s", msg)
         return Command(update={"fatal": msg}, goto="assemble")
     log.info("plan: %d stage(s)", len(stage_plans))
-    sh_refusal = shaperstudy_cad_refusal(state["user_request"], stage_plans, existing_study)
-    if sh_refusal:
-        log.info("  %s", sh_refusal)
-        return Command(update={"plan": [], "stages": {}, "stage_idx": 0,
-                               "turn_outcome": {"question": sh_refusal, "summary": None}},
-                       goto="assemble")
     if not stage_plans:
         question = ("I could not work out what to build from that. "
                     "What should I make?")
@@ -570,7 +562,7 @@ def _run_stage_node(state: dict, config: "RunnableConfig"):
         block = spec.render_upstream(client, upstream)
         if block:
             blocks.append(block)
-    if module in ("geom", "smesh"):
+    if module in ("geom", "shaper", "smesh"):
         from salome_agent.study_context import fetch_existing_study, format_study_context
         study_ctx = format_study_context(fetch_existing_study(client))
         if study_ctx:

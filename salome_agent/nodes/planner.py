@@ -166,7 +166,8 @@ Existing study objects:
   - Meshing, inspecting, editing in place (refining, changing algorithms or sizes,
     adding groups, recomputing), or exporting an existing `GEOM`, `SHAPERSTUDY`,
     or `SMESH` object uses module `smesh`.
-  - CAD operations on an existing `SHAPERSTUDY` object are not supported yet."""
+  - CAD operations (fillet, chamfer, boolean, transform, sketch on face, measure)
+    on an existing `SHAPERSTUDY` object use module `shaper`."""
 
 
 def plan(request: str, llm, detail: str = "balanced",

@@ -38,8 +38,9 @@ session), the agent discovers `GEOM`, `SHAPERSTUDY`, and `SMESH` objects—and f
 visible in the viewer:
 
 - **GEOM objects** can be measured, checked, transformed, filleted, cut/fused, or meshed in SMESH.
-- **SHAPERSTUDY objects** can be meshed in SMESH (and their existing groups used); CAD edits on
-  existing SHAPER parts are not supported yet.
+- **SHAPERSTUDY objects** can be modified in SHAPER (measure, fillet, chamfer, booleans,
+  transforms, sketch on face, pockets/bosses, sub-shape groups) and meshed in SMESH (including
+  creating new sub-shape groups on them).
 - **SMESH meshes** can be inspected (`mesh_info`, `check_quality`), edited in place (change
   algorithm/sizing, add local sizes, edge segments, viscous layers, mesh groups, convert to
   quadratic, clear, recompute), and exported (`export_mesh`). Imported meshes without underlying

@@ -161,9 +161,23 @@ def render_script(graph, run_id: str, roots: list | None = None) -> str:
     if "study_ns" in body:
         preamble += 'study_ns = "salome_agent_run"\n'
 
-    if "find_object(" in body or ("_shaper_shape(" in body and "shaper" not in modules):
+    extra_postamble = ""
+    if "_attach_part(" in body:
+        from executor.shaper.state import ATTACH_PART_HELPER, NAME_HELPER
+        if "shaper" in modules:
+            preamble = preamble.replace(
+                "shaper_doc = model.addPart(model.moduleDocument()).document()\n",
+                "",
+            )
+            if ATTACH_PART_HELPER not in preamble:
+                preamble += ATTACH_PART_HELPER
+        else:
+            preamble += ("from salome.shaper import model\n"
+                         + NAME_HELPER + ATTACH_PART_HELPER + "model.begin()\n")
+            extra_postamble = "model.end()\n"
+    if "find_object(" in body or "_attach_part(" in body or ("_shaper_shape(" in body and "shaper" not in modules):
         header += "# note: references pre-existing objects in the open study\n"
-    postamble = "".join(spec_for(name).postamble for name in sorted(modules))
+    postamble = "".join(spec_for(name).postamble for name in sorted(modules)) + extra_postamble
     return header + "\n" + preamble + "\n" + body + "\n" + postamble
 
 

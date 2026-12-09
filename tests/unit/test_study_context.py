@@ -6,9 +6,7 @@ from unittest.mock import MagicMock
 from salome_agent.build_graph import BuildGraph
 from salome_agent.graph import _amend_module, _plan_node, _run_stage_node
 from salome_agent.nodes.planner import plan
-from salome_agent.study_context import (
-    fetch_existing_study, format_study_context, shaperstudy_cad_refusal,
-)
+from salome_agent.study_context import fetch_existing_study, format_study_context
 
 
 def test_fetch_existing_study_filters_owned_and_handles_missing_client():
@@ -51,21 +49,6 @@ def test_planner_receives_study_context_and_routing_rules():
     sent = llm.chat.call_args.kwargs["messages"]
     assert "GEOM" in sent[0]["content"] and "existing" in sent[0]["content"].lower()
     assert "Box_1" in sent[1]["content"]
-
-
-def test_shaperstudy_cad_refusal_triggers_on_shaper_stage_for_foreign_shaper_object():
-    existing = [
-        {"name": "Part_1", "component": "SHAPERSTUDY", "kind": "shape", "parent": None, "visible": True, "owned": False},
-    ]
-    msg = shaperstudy_cad_refusal(
-        "fillet Part_1", [{"module": "shaper", "intent": "fillet Part_1"}], existing,
-    )
-    assert msg is not None and "Part_1" in msg and "SMESH" in msg
-
-    # Meshing Part_1 in SMESH is allowed
-    assert shaperstudy_cad_refusal(
-        "mesh Part_1", [{"module": "smesh", "intent": "mesh Part_1"}], existing,
-    ) is None
 
 
 def test_amend_module_picks_geom_for_foreign_geom_when_graph_has_no_cad():

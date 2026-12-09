@@ -4,8 +4,8 @@ import math
 
 from executor.shaper.features import _build, _operands
 from executor.shaper.primitives import _num
-from executor.shaper.state import (SUB_TYPES, Sub, forget, new_name, raw_box, results_of, state,
-                                   subshapes, tool)
+from executor.shaper.state import (SUB_TYPES, Sub, ensure_object, forget, new_name, raw_box,
+                                   results_of, state, subshapes, tool)
 
 _MAX_EXPLODE = 50
 _MEET = 0.95   # OCC segfaults when two fillets on one face meet (2r ~ face width)
@@ -820,6 +820,8 @@ def _tools_sels(executor, names, field: str) -> tuple[list, list]:
         raise ValueError(f"{field} must be a non-empty list of names")
     sels, refs = [], []
     for n in names:
+        if n not in st.objects:
+            ensure_object(executor, n)
         if st.objects.get(n) == "plane":
             sels.append(f'model.selection("FACE", {n!r})')
             refs.append(n)

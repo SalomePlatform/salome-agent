@@ -189,3 +189,68 @@ um.Compute()
         assert "UserMesh" in inv3 and inv3["UserMesh"]["owned"] is False
     finally:
         c2.shutdown()
+
+    # 9. Phase 3: attach to existing SHAPER Part and edit UserShaperBox in place
+    c3 = _fresh_client("ag3", run_dir=str(tmp_path))
+    try:
+        r_ms = c3.call_tool("measure", {"names": ["UserShaperBox"]}, module="shaper")
+        assert r_ms["ok"], r_ms
+        assert r_ms["measurements"]["UserShaperBox"]["size"] == [10.0, 10.0, 10.0]
+        assert r_ms["measurements"]["UserShaperBox"]["volume"] == pytest.approx(1000.0, rel=1e-4)
+
+        # set_color on foreign SHAPER object is refused
+        r_sc = c3.call_tool("set_color", {"shape": "UserShaperBox", "red": 255, "green": 0, "blue": 0},
+                            module="shaper")
+        assert not r_sc["ok"] and "existing SHAPER object" in r_sc["error"]
+
+        # Fillet top 4 edges of UserShaperBox in its existing Part
+        r_edges = c3.call_tool(
+            "get_subshapes",
+            {"shape": "UserShaperBox", "sub_type": "edge",
+             "where": {"sorted_by": "z", "take": "max", "count": 4}},
+            module="shaper",
+        )
+        assert r_edges["ok"] and len(r_edges["subshapes"]) == 4, r_edges
+        edge_ids = [s["id"] for s in r_edges["subshapes"]]
+
+        r_fil = c3.call_tool(
+            "fillet_edges",
+            {"shape": "UserShaperBox", "edges": edge_ids, "radius": 1.0},
+            module="shaper",
+        )
+        assert r_fil["ok"], r_fil
+        assert r_fil["records"][0]["fn"] == "AttachPart"
+        assert r_fil["measure"]["volume"] < 1000.0 and r_fil["measure"]["volume"] > 950.0
+        fil_name = r_fil["name"]
+
+        # SMESH name_subshapes on the filleted result in the attached Part
+        r_f = c3.call_tool(
+            "get_subshapes",
+            {"shape": fil_name, "sub_type": "face",
+             "where": {"sorted_by": "z", "take": "min", "count": 1}},
+            module="smesh",
+        )
+        assert r_f["ok"] and len(r_f["subshapes"]) == 1, r_f
+        r_ng = c3.call_tool(
+            "name_subshapes",
+            {"shape": fil_name, "ids": [r_f["subshapes"][0]["id"]], "name": "bottom_sh"},
+            module="smesh",
+        )
+        assert r_ng["ok"], r_ng
+
+        # Ownership guard: forget never removes UserShaperBox
+        rf3 = c3.forget(["UserShaperBox"])
+        assert "UserShaperBox" not in rf3["removed"]
+
+        # Verify result.py uses _attach_part instead of model.addPart
+        g3 = BuildGraph()
+        g3.requests.append("fillet UserShaperBox")
+        bid3 = g3.add_block(0, "stage 1/1: shaper", "shaper", [fil_name])
+        g3.append(bid3, "fillet_edges", {"shape": "UserShaperBox", "edges": edge_ids, "radius": 1.0},
+                  r_fil["records"], 0, module="shaper")
+        script3 = render_script(g3, "ag3")
+        assert "model.addPart(" not in script3
+        assert "def _attach_part(name):" in script3
+        assert "shaper_doc = _attach_part(" in script3
+    finally:
+        c3.shutdown()

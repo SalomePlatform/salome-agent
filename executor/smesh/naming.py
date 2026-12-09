@@ -22,9 +22,13 @@ def tool_get_subshapes(executor, args: dict):
         from executor.shaper.subshapes import tool_get_subshapes as shaper_get
         return shaper_get(executor, args)
     if owner == "shaper_study":
+        from executor.shaper.state import ensure_object
+        if ensure_object(executor, args.get("shape")):
+            from executor.shaper.subshapes import tool_get_subshapes as shaper_get
+            return shaper_get(executor, args)
         raise ValueError(
-            f"{args.get('shape')} is an existing SHAPERSTUDY object; sub-shape selection on "
-            "foreign SHAPER shapes is not supported yet — use its existing groups or mesh it directly")
+            f"{args.get('shape')} is an existing SHAPERSTUDY object whose SHAPER Part "
+            "could not be attached — use its existing groups or mesh it directly")
     from executor import geom
     r = geom.call_tool(executor, "get_subshapes", {"where": "all", **args})
     if not r.get("ok"):
@@ -94,9 +98,21 @@ def tool_name_subshapes(executor, args: dict):
                "count": r["count"], "measure": r.get("measure")}
         return {**out, "note": note} if note else out
     if owner == "shaper_study":
+        from executor.shaper.state import ensure_object
+        if ensure_object(executor, shape):
+            r = make_group(executor, shape, ids, name)
+            if not r["ok"]:
+                return r
+            recs = [dict(x) for x in r["records"]]
+            recs[-1]["code"] = recs[-1]["code"] + f"\n_name({name}, {name!r})\n" + REPUBLISH
+            recs[-1]["publish"] = None
+            st.geo_groups[name] = GeoGroup(shape, "shaper", r["sub_type"], key)
+            out = {"ok": True, "records": recs, "name": name, "sub_type": r["sub_type"],
+                   "count": r["count"], "measure": r.get("measure")}
+            return {**out, "note": note} if note else out
         raise ValueError(
-            f"{shape} is an existing SHAPERSTUDY object; naming new sub-shape groups on "
-            "foreign SHAPER shapes is not supported yet — use its existing groups or mesh it directly")
+            f"{shape} is an existing SHAPERSTUDY object whose SHAPER Part "
+            "could not be attached — use its existing groups or mesh it directly")
     if not isinstance(ids, list) or not ids or not all(isinstance(i, int) for i in ids):
         raise ValueError(f"ids of a GEOM shape are integers from get_subshapes, got {ids!r}")
     geompy = st.ns["geompy"]

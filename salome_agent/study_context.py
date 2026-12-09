@@ -1,7 +1,6 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
 """Live study discovery and prompt formatting for pre-existing SALOME objects."""
-import re
 
 
 def fetch_existing_study(client) -> list[dict]:
@@ -50,26 +49,3 @@ def format_study_context(objects: list[dict], *, max_hidden: int = 30) -> str:
     if extra > 0:
         lines.append(f"... and {extra} more hidden object(s)")
     return "\n".join(lines)
-
-
-def _mentions_name(text: str, name: str) -> bool:
-    return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", text or ""))
-
-
-def shaperstudy_cad_refusal(user_request: str, stages: list[dict],
-                            existing: list[dict]) -> str | None:
-    """Phase 1 (Option A): refuse CAD operations targeting existing SHAPERSTUDY
-    objects until Phase 3 adds SHAPER Part attachment."""
-    sh_names = [o["name"] for o in existing if o.get("component") == "SHAPERSTUDY"]
-    if not sh_names:
-        return None
-    shaper_stages = [s for s in stages if s.get("module") == "shaper"]
-    if not shaper_stages:
-        return None
-    combined = " ".join([user_request or ""] + [s.get("intent") or "" for s in shaper_stages])
-    hit = [n for n in sh_names if _mentions_name(combined, n)]
-    if not hit:
-        return None
-    listed = ", ".join(dict.fromkeys(hit))
-    return (f"CAD operations on existing SHAPER objects ({listed}) are not supported yet "
-            "(Phase 3). Meshing or inspecting them in SMESH is supported now.")
