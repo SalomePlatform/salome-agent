@@ -112,13 +112,26 @@ def forget(executor, names: list) -> list:
             st.ns.pop(v, None)
         elif name in st.geo_groups:
             g = st.geo_groups.pop(name)
+            gshape = st.ns.get(name)
             for m, info in st.meshes.items():
+                v = mesh_var(info, m)
+                mobj = st.ns.get(v)
                 if name in info.groups:
                     info.groups.pop(name)
-                    v = mesh_var(info, m)
                     gobj = st.ns.pop(f"{v}_{name}", None)
-                    if gobj is not None:
-                        st.ns[v].RemoveGroup(gobj)
+                    if gobj is not None and mobj is not None:
+                        mobj.RemoveGroup(gobj)
+                if gshape is not None and mobj is not None and (
+                        name in info.submeshes or any(k[1] == name for k in info.algos)):
+                    try:
+                        for h in list(mobj.GetHypothesisList(gshape)):
+                            mobj.RemoveHypothesis(h, gshape)
+                    except Exception:
+                        pass
+                info.submeshes.pop(name, None)
+                info.local_sizes.pop(name, None)
+                for k in [k for k in info.algos if k[1] == name]:
+                    info.algos.pop(k, None)
             # A GEOM group's study entry goes with the server's own forget, run first.
             if g.owner == "shaper":
                 from executor.shaper.state import forget as shaper_forget

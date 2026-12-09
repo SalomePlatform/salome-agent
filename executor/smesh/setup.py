@@ -25,8 +25,13 @@ def tool_create_mesh(executor, args: dict):
 FINENESS = {"very_coarse": "VeryCoarse", "coarse": "Coarse", "moderate": "Moderate",
             "fine": "Fine", "very_fine": "VeryFine"}
 
-RESET_CODE = ("for _h in list({m}.GetHypothesisList({m}.GetShape())):\n"
-              "    {m}.RemoveHypothesis(_h)")
+RESET_CODE = (
+    "for _h in list({m}.GetHypothesisList({m}.GetShape())):\n"
+    "    {m}.RemoveHypothesis(_h)\n"
+    "for _sub in list({m}.GetMesh().GetSubMeshes()):\n"
+    "    for _h in list({m}.GetHypothesisList(_sub.GetSubShape())):\n"
+    "        {m}.RemoveHypothesis(_h, _sub.GetSubShape())"
+)
 
 
 def _pos(args: dict, key: str, required: bool = True):
@@ -183,6 +188,7 @@ def _preset(executor, args: dict, setup: str, dim: int, build) -> dict:
     info.existing_hypotheses = []
     info.count_rule = None
     info.algos = {(d, None): f"{v}_a{d}" for d in _PRESET_DIMS[setup]}
+    info.submeshes.clear()
     recs = bind_records(info, m) + [record(setup, code, recv=v, refs=list(kept))]
     r = {"ok": True, "records": recs, "mesh": m, "setup": setup}
     if dropped:

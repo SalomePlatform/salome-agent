@@ -114,6 +114,12 @@ class _FakeMesh:
     def GetShape(self):
         return self._shape
 
+    def GetMesh(self):
+        return self
+
+    def GetSubMeshes(self):
+        return list(getattr(self, "_submeshes", ()))
+
     def GetHypothesisList(self, shape=None):
         return list(self._hyps)
 
@@ -487,6 +493,39 @@ def test_foreign_non_netgen_local_size_replaces_previous_hypothesis():
     assert r["ok"] is True, r
     assert prev_ll in wrapper.removed_hyps
     assert "RemoveHypothesis" in r["records"][-1]["code"]
+
+
+def test_preset_reset_clears_submesh_hypotheses_and_forget_cleans_group_submesh():
+    from executor.smesh.editing import forget
+    from executor.smesh.state import GeoGroup
+
+    box = _FakeGeomObj()
+    top = SimpleNamespace(GetMinShapeType=lambda: "FACE")
+    sub_hyp = SimpleNamespace(GetName=lambda: "NETGEN_2D_ONLY")
+    wrapper = _FakeMesh(shape=box, hyps=[_FakeAlgo("NETGEN_2D3D"), sub_hyp])
+    wrapper._submeshes = [SimpleNamespace(GetSubShape=lambda: top)]
+    b, _ = _backend([
+        ("UserBox", "GEOM", "0:1:1:1", box),
+        ("top", "GEOM", "0:1:1:2", top),
+        ("Mesh_1", "SMESH", "0:1:3:1", object()),
+    ], mesh_wrapper=wrapper)
+
+    # Preset switch clears sub-mesh hypotheses too
+    r_hex = call_tool(b, "mesh_hexa", {"mesh": "Mesh_1", "segments": 5})
+    assert r_hex["ok"] is True, r_hex
+    assert sub_hyp in wrapper.removed_hyps
+    assert "GetSubMeshes()" in r_hex["records"][-1]["code"]
+
+    # Forgetting a geo_group removes its sub-mesh hypotheses on attached meshes
+    st = b.__dict__["smesh_state"]
+    ll = SimpleNamespace(GetName=lambda: "LocalLength")
+    wrapper._hyps.append(ll)
+    st.geo_groups["top"] = GeoGroup("UserBox", "geom", "face")
+    st.ns["top"] = top
+    st.meshes["Mesh_1"].submeshes["top"] = "Mesh_1_a1_top"
+    assert forget(b, ["top"]) == ["top"]
+    assert ll in wrapper.removed_hyps
+    assert "top" not in st.meshes["Mesh_1"].submeshes
 
 
 def test_forget_and_clear_never_remove_foreign_mesh():
