@@ -105,10 +105,12 @@ def _geom_bodies(graph, roots: list | None = None) -> dict:
     keep = _reachable(everything, roots)
     module = {b.id: b.module for b in graph.blocks}
     out = {}
+    emitted_binds: set = set()
     for bid, (records, names) in per_block.items():
         spec = spec_for(module[bid])
         out[bid] = generate(records, names, call_prefix=spec.call_prefix or "geompy.",
-                            keep=keep, publish_line=spec.publish_line)
+                            keep=keep, publish_line=spec.publish_line,
+                            emitted_binds=emitted_binds)
     return out
 
 

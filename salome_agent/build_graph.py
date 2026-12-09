@@ -146,6 +146,16 @@ class BuildGraph:
         hit: set[str] = set()
         for nid in [node_id, *self.receivers(node_id)]:
             hit |= set(self.affected(nid))
+        node = self._live(node_id)
+        own = set(node.out_vars)
+        foreign_recvs = {r["recv"] for r in node.records
+                         if r.get("recv") and r["recv"] not in own
+                         and self.owner(r["recv"]) is None}
+        if foreign_recvs:
+            n_num = _num(node_id)
+            for nid, other in self.nodes.items():
+                if _num(nid) > n_num and any(r.get("recv") in foreign_recvs for r in other.records):
+                    hit |= set(self.affected(nid))
         return sorted(hit, key=_num)
 
     def delete(self, node_id: str) -> list[BuildNode]:

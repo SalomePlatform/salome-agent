@@ -65,11 +65,43 @@ def test_ensure_object_attaches_existing_part_and_indexes_foreign_results(monkey
     assert removed == [created_part]
     assert "Box_1_1" not in _owned_names(b)
 
-    # Binding emitted once
+    # Binding emitted on every call so edit_arg / delete_node cannot drop it;
+    # codegen deduplicates it across the script.
     recs1 = sh_state.attach_part_records(st)
     assert len(recs1) == 1 and recs1[0]["fn"] == "AttachPart"
     assert recs1[0]["code"] == "shaper_doc = _attach_part('Part_1')"
-    assert sh_state.attach_part_records(st) == []
+    assert recs1[0]["out_vars"] == []
+    assert sh_state.attach_part_records(st) == recs1
+
+
+def test_attach_part_survives_delete_node_and_deduplicates_across_blocks():
+    from salome_agent.build_graph import BuildGraph
+    from salome_agent.nodes.assembler import render_script
+
+    attach = {"fn": "AttachPart", "emit": "stmt",
+              "code": "shaper_doc = _attach_part('Part_1')",
+              "out_vars": [], "args": [], "publish": None, "keep": True}
+    f1 = {"fn": "addFillet", "emit": "stmt",
+          "code": "fillet_1 = model.addFillet(shaper_doc, ...)",
+          "out_vars": ["fillet_1"], "args": [], "publish": ["fillet_1"]}
+    f2 = {"fn": "addChamfer", "emit": "stmt",
+          "code": "chamfer_1 = model.addChamfer(shaper_doc, ...)",
+          "out_vars": ["chamfer_1"], "args": [], "publish": ["chamfer_1"]}
+
+    g = BuildGraph()
+    g.requests.extend(["fillet", "chamfer"])
+    b1 = g.add_block(0, "stage 1/1: shaper", "shaper", ["fillet_1"])
+    n1 = g.append(b1, "fillet_edges", {}, [attach, f1], 0, module="shaper")
+    b2 = g.add_block(1, "turn 2: amend (SHAPER)", "shaper", ["chamfer_1"])
+    g.append(b2, "chamfer_edges", {}, [attach, f2], 1, module="shaper")
+
+    script_both = render_script(g, "r1")
+    assert script_both.count("shaper_doc = _attach_part('Part_1')") == 1
+
+    g.delete(n1)
+    script_after = render_script(g, "r1")
+    assert script_after.count("shaper_doc = _attach_part('Part_1')") == 1
+    assert "chamfer_1 = model.addChamfer" in script_after
 
 
 def test_ensure_object_refuses_foreign_part_after_building_in_new_part(monkeypatch):

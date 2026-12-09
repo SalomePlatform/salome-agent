@@ -184,7 +184,6 @@ def _preset(executor, args: dict, setup: str, dim: int, build) -> dict:
     run(st, code)
     info.setup, info.dim, info.netgen, info.local_sizes = setup, dim, netgen, dict(kept)
     info.netgen_hyp_name = None
-    info.netgen_bound_emitted = True
     info.existing_hypotheses = []
     info.count_rule = None
     info.algos = {(d, None): f"{v}_a{d}" for d in _PRESET_DIMS[setup]}

@@ -59,9 +59,7 @@ class MeshInfo:
         self.mesh_obj = mesh_obj
         self.var = var
         self.has_shape = has_shape
-        self.bound_emitted: bool = not foreign
         self.netgen_hyp_name: str | None = None
-        self.netgen_bound_emitted: bool = True
         self.existing_hypotheses: list[str] = []
         self.dim: int | None = None
         self.setup: str | None = None
@@ -199,24 +197,23 @@ def require_shape(info: MeshInfo, name: str) -> None:
 
 
 def bind_records(info: MeshInfo, name: str, *, need_netgen: bool = False) -> list[dict]:
-    """Return one-time result.py binding records for a foreign mesh (and its
-    existing NETGEN parameters hypothesis, if used before a preset replaces it)."""
+    """Return result.py binding records for a foreign mesh (and its existing
+    NETGEN parameters hypothesis, if used before a preset replaces it).
+    Emitted on every mutating call so edit_arg / delete_node never drops the
+    binding; codegen deduplicates them across the script."""
     recs: list[dict] = []
     if not info.foreign:
         return recs
     var = mesh_var(info, name)
-    if not info.bound_emitted:
-        code = f'{var} = smesh.Mesh(find_object({json.dumps(name)}, "SMESH"))'
-        rec = record("AttachMesh", code, out=[var])
-        if var != name:
-            rec["keep"] = True
-        recs.append(rec)
-        info.bound_emitted = True
-    if need_netgen and info.netgen and info.netgen_hyp_name and not info.netgen_bound_emitted:
+    code = f'{var} = smesh.Mesh(find_object({json.dumps(name)}, "SMESH"))'
+    rec = record("AttachMesh", code, recv=var)
+    if var != name:
+        rec["keep"] = True
+    recs.append(rec)
+    if need_netgen and info.netgen and info.netgen_hyp_name:
         code = (f"{info.netgen} = next(h for h in {var}.GetHypothesisList({var}.GetShape()) "
                 f"if h.GetName() == {info.netgen_hyp_name!r})")
-        recs.append(record("AttachNetgen", code, out=[info.netgen], recv=var))
-        info.netgen_bound_emitted = True
+        recs.append(record("AttachNetgen", code, recv=var))
     return recs
 
 
@@ -293,7 +290,6 @@ def _attach_foreign_mesh(st: SmeshState, name: str, sobj) -> MeshInfo:
             st.ns[ng_var] = netgen_h
             info.netgen = ng_var
             info.netgen_hyp_name = netgen_h_name
-            info.netgen_bound_emitted = False
 
     if has_3d or (hasattr(m, "NbVolumes") and m.NbVolumes() > 0):
         info.dim = 3

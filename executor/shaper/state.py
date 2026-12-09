@@ -161,7 +161,6 @@ class ShaperState:
         self.foreign: set[str] = set()
         # name of the attached existing Part (None when using a new Part)
         self.attached_part: str | None = None
-        self.part_bound_emitted: bool = True
         self._created_part = created_part
         # the sketch being edited (executor/shaper/editing.py), or None
         self.editing: str | None = None
@@ -293,7 +292,6 @@ def ensure_object(executor, name) -> bool:
                     pass
         st.ns["shaper_doc"] = pdoc
         st.attached_part = part_name
-        st.part_bound_emitted = False
     elif st.attached_part != part_name:
         raise ValueError(
             f"{name!r} belongs to SHAPER part {part_name!r}, but this session is "
@@ -303,12 +301,12 @@ def ensure_object(executor, name) -> bool:
 
 
 def attach_part_records(st: ShaperState) -> list[dict]:
-    """Return a one-time result.py binding record when editing an existing Part."""
-    if st.attached_part is None or st.part_bound_emitted:
+    """Return a result.py binding record when editing an existing Part.
+    Emitted on every mutating call so edit_arg / delete_node never drops it;
+    codegen deduplicates it across the script."""
+    if st.attached_part is None:
         return []
-    st.part_bound_emitted = True
-    rec = record("AttachPart", f"shaper_doc = _attach_part({st.attached_part!r})",
-                 out=["shaper_doc"])
+    rec = record("AttachPart", f"shaper_doc = _attach_part({st.attached_part!r})")
     rec["keep"] = True
     return [rec]
 

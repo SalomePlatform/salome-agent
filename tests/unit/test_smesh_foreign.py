@@ -389,18 +389,31 @@ def test_foreign_mesh_in_place_local_size_and_compute_emits_binding_once():
 
     r_cmp = call_tool(b, "compute", {"mesh": "Mesh_1"})
     assert r_cmp["ok"] is True and r_cmp["computed"] is True
-    assert [r["fn"] for r in r_cmp["records"]] == ["Compute"]  # AttachMesh emitted only once
+    assert [r["fn"] for r in r_cmp["records"]] == ["AttachMesh", "Compute"]
 
     g = BuildGraph()
     g.requests.append("refine Mesh_1 on top")
     bid = g.add_block(0, "stage 1/1: smesh", "smesh", ["Mesh_1"])
-    g.append(bid, "local_size", {"mesh": "Mesh_1", "on": ["top"], "size": 1.5}, r_loc["records"], 0, module="smesh")
-    g.append(bid, "compute", {"mesh": "Mesh_1"}, r_cmp["records"], 0, module="smesh")
+    n_loc = g.append(bid, "local_size", {"mesh": "Mesh_1", "on": ["top"], "size": 1.5}, r_loc["records"], 0, module="smesh")
+    n_cmp = g.append(bid, "compute", {"mesh": "Mesh_1"}, r_cmp["records"], 0, module="smesh")
     script = render_script(g, "r1")
     assert script.count('find_object("Mesh_1", "SMESH")') == 1
     assert "Mesh_1_netgen = next(h for h in Mesh_1.GetHypothesisList(Mesh_1.GetShape())" in script
     assert 'Mesh_1_netgen.SetLocalSizeOnShape(find_object("top", "GEOM"), 1.5)' in script
     assert "Mesh_1.Compute()" in script
+
+    # Editing local_size rebuilds the later compute on the same foreign mesh.
+    assert g.rebuilt_by(n_loc) == [n_loc, n_cmp]
+
+    # Deleting local_size keeps compute, Mesh_1 in result_names, and AttachMesh in result.py.
+    g.delete(n_loc)
+    assert n_cmp in g.nodes
+    assert g.blocks[0].result_names == ["Mesh_1"]
+    b2 = g.add_block(1, "turn 2: amend (SMESH)", "smesh", [])
+    g.append(b2, "compute", {"mesh": "Mesh_1"}, r_cmp["records"], 1, module="smesh")
+    script_after = render_script(g, "r1")
+    assert script_after.count('find_object("Mesh_1", "SMESH")') == 1
+    assert "Mesh_1.Compute()" in script_after
 
 
 def test_foreign_mesh_preset_replacement_and_group_replace():
