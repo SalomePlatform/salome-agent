@@ -8,6 +8,13 @@ _MESH = {"mesh": {"type": "string"}}
 _ON = {"type": "array", "items": {"type": "string"}}
 
 
+_CLEAR_1D_SIZING = (
+    "for _h in list({m}.GetHypothesisList({gexpr})):\n"
+    "    if _h.GetName() in ('LocalLength', 'NumberOfSegments'):\n"
+    "        {m}.RemoveHypothesis(_h, {gexpr})"
+)
+
+
 def local_size_code(netgen, m, group, gexpr, size) -> str:
     if netgen:
         return f"{netgen}.SetLocalSizeOnShape({gexpr}, {size!r})"
@@ -59,7 +66,10 @@ def tool_local_size(executor, args: dict):
     need_ng = bool(info.netgen)
     lines, refs = [], []
     for g in _on(executor, args.get("on")):
-        lines.append(local_size_code(info.netgen, v, g, group_ref(executor, g)[0], size))
+        gexpr = group_ref(executor, g)[0]
+        if not info.netgen and (info.foreign or g in info.submeshes):
+            lines.append(_CLEAR_1D_SIZING.format(m=v, gexpr=gexpr))
+        lines.append(local_size_code(info.netgen, v, g, gexpr, size))
         if info.netgen:
             info.local_sizes[g] = size
         else:
@@ -87,8 +97,11 @@ def tool_edge_segments(executor, args: dict):
     v = mesh_var(info, m)
     lines, refs = [], []
     for g in _on(executor, args.get("on")):
+        gexpr = group_ref(executor, g)[0]
+        if info.foreign or g in info.submeshes:
+            lines.append(_CLEAR_1D_SIZING.format(m=v, gexpr=gexpr))
         var = f"{v}_a1_{g}"
-        lines.append(edge_segments_code(var, v, group_ref(executor, g)[0], args))
+        lines.append(edge_segments_code(var, v, gexpr, args))
         info.submeshes[g] = var
         info.algos[(1, g)] = var
         refs.append(g)

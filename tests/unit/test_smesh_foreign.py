@@ -471,6 +471,24 @@ def test_foreign_mesh_non_identifier_name_sanitised():
     assert "_mesh_My_Mesh_1.Compute()" in script
 
 
+def test_foreign_non_netgen_local_size_replaces_previous_hypothesis():
+    box = _FakeGeomObj()
+    top = SimpleNamespace(GetMinShapeType=lambda: "FACE")
+    simple_hyp = SimpleNamespace(GetName=lambda: "NETGEN_SimpleParameters_3D")
+    prev_ll = SimpleNamespace(GetName=lambda: "LocalLength")
+    wrapper = _FakeMesh(shape=box, hyps=[_FakeAlgo("NETGEN_2D3D"), simple_hyp, prev_ll])
+    b, _ = _backend([
+        ("UserBox", "GEOM", "0:1:1:1", box),
+        ("top", "GEOM", "0:1:1:2", top),
+        ("Mesh_1", "SMESH", "0:1:3:1", object()),
+    ], mesh_wrapper=wrapper)
+
+    r = call_tool(b, "local_size", {"mesh": "Mesh_1", "on": ["top"], "size": 5.0})
+    assert r["ok"] is True, r
+    assert prev_ll in wrapper.removed_hyps
+    assert "RemoveHypothesis" in r["records"][-1]["code"]
+
+
 def test_forget_and_clear_never_remove_foreign_mesh():
     from executor.smesh.editing import clear, forget
 
