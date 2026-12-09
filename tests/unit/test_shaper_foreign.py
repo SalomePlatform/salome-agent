@@ -226,3 +226,48 @@ def test_evict_stale_clears_geom_smesh_and_shaper_after_new_study():
     assert "sa_r1_mesh_1" not in sm.meshes and "sa_r1_mesh_1" not in sm.ns
     assert "live_mesh" in sm.meshes
     assert "top" not in sm.geo_groups and "top" not in sm.ns
+
+
+def test_shaper_session_inventory_discovers_unpublished_shaper_parts(monkeypatch):
+    import sys
+    from agent_server.backend import _shaper_session_inventory
+
+    live_res = SimpleNamespace(
+        shape=lambda: SimpleNamespace(shapeTypeStr=lambda: "SOLID"),
+        data=lambda: SimpleNamespace(name=lambda: "Box_1_1"),
+        isConcealed=lambda: False,
+        isDisplayed=lambda: True,
+    )
+    concealed_res = SimpleNamespace(
+        shape=lambda: SimpleNamespace(shapeTypeStr=lambda: "SOLID"),
+        data=lambda: SimpleNamespace(name=lambda: "Old_Box"),
+        isConcealed=lambda: True,
+        isDisplayed=lambda: False,
+    )
+    dup_res = SimpleNamespace(
+        shape=lambda: SimpleNamespace(shapeTypeStr=lambda: "SOLID"),
+        data=lambda: SimpleNamespace(name=lambda: "Already_Published"),
+        isConcealed=lambda: False,
+        isDisplayed=lambda: True,
+    )
+    f_box = SimpleNamespace(getKind=lambda: "Box", results=lambda: [live_res, concealed_res, dup_res])
+    pdoc = SimpleNamespace(allFeatures=lambda: [f_box])
+    rp = SimpleNamespace(isActivated=lambda: True, partDoc=lambda: pdoc, data=lambda: SimpleNamespace(name=lambda: "Part_1"))
+    part_feat = SimpleNamespace(getKind=lambda: "Part", firstResult=lambda: rp)
+    sess = SimpleNamespace(hasModuleDocument=lambda: True, moduleDocument=lambda: SimpleNamespace(allFeatures=lambda: [part_feat]))
+    fake_api = SimpleNamespace(
+        ModelAPI_Session=SimpleNamespace(get=lambda: sess),
+        modelAPI_ResultPart=lambda r: r,
+    )
+    monkeypatch.setitem(sys.modules, "ModelAPI", fake_api)
+
+    items = _shaper_session_inventory(set(), "", {"Already_Published"})
+    assert items == [{
+        "name": "Box_1_1",
+        "component": "SHAPER",
+        "entry": "",
+        "kind": "solid",
+        "parent": "Part_1",
+        "visible": True,
+        "owned": False,
+    }]

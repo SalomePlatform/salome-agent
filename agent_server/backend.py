@@ -215,9 +215,82 @@ def evict_stale(backend) -> None:
     evict_smesh(backend)
 
 
+def _shaper_result_kind(feat, res) -> str:
+    kind = feat.getKind() if hasattr(feat, "getKind") else ""
+    if kind == "Point":
+        return "point"
+    if kind == "Axis":
+        return "axis"
+    if kind == "Plane":
+        return "plane"
+    if kind == "Group":
+        return "group"
+    try:
+        shp = res.shape()
+        if shp is not None and hasattr(shp, "shapeTypeStr"):
+            return str(shp.shapeTypeStr()).lower()
+    except Exception:
+        pass
+    return "shape"
+
+
+def _shaper_session_inventory(owned, prefix: str, seen_names: set[str]) -> list[dict]:
+    """Walk SHAPER's live ModelAPI_Session Parts so hand-built SHAPER objects
+    are discovered even before publishing to SHAPERSTUDY."""
+    try:
+        import ModelAPI
+        sess = ModelAPI.ModelAPI_Session.get()
+        if not sess.hasModuleDocument():
+            return []
+        part_set = sess.moduleDocument()
+        feats = list(part_set.allFeatures())
+    except Exception:
+        return []
+    out: list[dict] = []
+    for pf in feats:
+        try:
+            if pf.getKind() != "Part":
+                continue
+            first = pf.firstResult()
+            if first is None:
+                continue
+            rp = ModelAPI.modelAPI_ResultPart(first)
+            if rp is None or not rp.isActivated():
+                continue
+            pdoc = rp.partDoc()
+            if pdoc is None:
+                continue
+            part_name = rp.data().name() if rp.data() is not None else ""
+            for feat in pdoc.allFeatures():
+                if feat.getKind() == "Sketch":
+                    continue
+                for res in feat.results():
+                    if res is None or res.shape() is None:
+                        continue
+                    if hasattr(res, "isConcealed") and res.isConcealed():
+                        continue
+                    rname = res.data().name() if res.data() is not None else ""
+                    if not rname or rname in seen_names:
+                        continue
+                    seen_names.add(rname)
+                    vis = bool(res.isDisplayed()) if hasattr(res, "isDisplayed") else None
+                    out.append({
+                        "name": rname,
+                        "component": "SHAPER",
+                        "entry": "",
+                        "kind": _shaper_result_kind(feat, res),
+                        "parent": part_name or None,
+                        "visible": vis,
+                        "owned": _is_owned(rname, owned, prefix),
+                    })
+        except Exception:
+            continue
+    return out
+
+
 def list_study_inventory(backend, is_visible=None) -> list[dict]:
-    """Walk GEOM, SHAPERSTUDY and SMESH in the study (including child groups
-    and sub-meshes), skipping emptied labels."""
+    """Walk GEOM, SHAPERSTUDY, SMESH, and live SHAPER Parts in the study
+    (including child groups and sub-meshes), skipping emptied labels."""
     evict_stale(backend)
     study = backend.namespace["salome"].myStudy
     geompy = backend.namespace.get("geompy")
@@ -271,6 +344,8 @@ def list_study_inventory(backend, is_visible=None) -> list[dict]:
                     "owned": _is_owned(name, owned, prefix),
                 })
                 walk_children(comp, sobj, name)
+    seen_shaper = {o["name"] for o in out if o["component"] == "SHAPERSTUDY"}
+    out.extend(_shaper_session_inventory(owned, prefix, seen_shaper))
     return out
 
 

@@ -164,10 +164,10 @@ Existing study objects:
   - CAD operations (fillet, chamfer, boolean, transform, measure) on an existing
     `GEOM` object MUST use module `geom` (overriding the SHAPER default).
   - Meshing, inspecting, editing in place (refining, changing algorithms or sizes,
-    adding groups, recomputing), or exporting an existing `GEOM`, `SHAPERSTUDY`,
-    or `SMESH` object uses module `smesh`.
+    adding groups, recomputing), or exporting an existing `GEOM`, `SHAPER`,
+    `SHAPERSTUDY`, or `SMESH` object uses module `smesh`.
   - CAD operations (fillet, chamfer, boolean, transform, sketch on face, measure)
-    on an existing `SHAPERSTUDY` object use module `shaper`."""
+    on an existing `SHAPER` or `SHAPERSTUDY` object use module `shaper`."""
 
 
 def plan(request: str, llm, detail: str = "balanced",

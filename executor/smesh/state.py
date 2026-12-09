@@ -131,6 +131,13 @@ def shape_ref(executor, name) -> tuple:
         if "find_object" not in st.ns and "find_object" in executor.namespace:
             st.ns["find_object"] = executor.namespace["find_object"]
         return f'find_object("{name}", "GEOM")', "geom_study"
+    try:
+        from executor.shaper.state import ensure_object, model
+        if ensure_object(executor, name):
+            model().publishToShaperStudy()
+            return f'_shaper_shape("{name}")', "shaper_study"
+    except Exception:
+        pass
     known = sorted([*((sh.objects if sh else {})), *executor.geom_bindings, *st.geo_groups])
     raise ValueError(f"no published shape or group named {name!r}; published: "
                      f"{', '.join(known) or 'none'}")
