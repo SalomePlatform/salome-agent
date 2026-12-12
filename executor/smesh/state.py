@@ -17,11 +17,7 @@ tool = registry.tool
 MAX_ELEMENTS = 1_000_000
 COMPUTE_TIMEOUT_S = 600
 
-_INIT = '''try:
-    from salome.kernel import SMESH, StdMeshers
-except ImportError:
-    import SMESH, StdMeshers
-'''
+_INIT = "import SMESH, StdMeshers\n"
 
 _HELPERS = '''def _shaper_shape(name):
     sos = salome.myStudy.FindObjectByName(name, "SHAPERSTUDY")

@@ -44,10 +44,7 @@ def _names(src: str) -> list[str]:
 def _show():
     # A -g script runs before the desktop has any view, so this is deferred.
     try:
-        try:
-            from salome.kernel import salome
-        except ImportError:
-            import salome
+        import salome
         salome.salome_init()
         import SalomePyQt
         sg = SalomePyQt.SalomePyQt()

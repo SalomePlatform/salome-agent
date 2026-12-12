@@ -57,8 +57,7 @@ def test_mesh_of_unknown():
         sm.mesh_of(ex, "mesh_9")
 
 
-def test_preamble_keeps_both_import_forms_and_the_smesh_init_lines():
-    assert "from salome.kernel import SMESH, StdMeshers" in sm.PREAMBLE
+def test_preamble_has_smesh_imports_and_init_lines():
     assert "import SMESH, StdMeshers" in sm.PREAMBLE
     assert sm.PREAMBLE.startswith("from salome.smesh import smeshBuilder\nsmesh = smeshBuilder.New()\n")
 

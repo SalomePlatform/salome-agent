@@ -30,18 +30,11 @@ def _find_object_factory(salome_kernel):
 
 
 def build_namespace(live: bool) -> dict:
-    # KERNEL moved its modules under salome.kernel after 9.16; SALOME <= 9.16
-    # exposes them as top-level modules (KernelBasis, salome, SALOMEDS).
     if not live:
-        try:
-            from salome.kernel import KernelBasis
-        except ImportError:
-            import KernelBasis
+        import KernelBasis
         KernelBasis.setSSLMode(True)
-    try:
-        from salome.kernel import salome, SALOMEDS
-    except ImportError:
-        import salome, SALOMEDS
+    import salome
+    import SALOMEDS
     salome.salome_init()   # guarded — no-op if the GUI already ran it (live=True)
     from salome.geom import geomBuilder
     geompy = geomBuilder.New()
