@@ -1,6 +1,6 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-from executor.geom.helpers import _check_shape, tool
+from executor.geom.helpers import _check_shape, get_shape, tool
 from executor.geom.results import _shape_info
 
 
@@ -10,7 +10,7 @@ from executor.geom.results import _shape_info
       arg_types={})
 def tool_check_shape(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, _ = get_shape(executor, args["shape"])
     is_valid, msg = _check_shape(geompy, shape)
     return {"ok": bool(is_valid), "records": [], "sanity": {"ok": bool(is_valid), "message": msg}}
 
@@ -20,8 +20,15 @@ def tool_check_shape(executor, args: dict):
       schema={"type": "object", "properties": {}},
       arg_types={})
 def tool_list_study_objects(executor, args: dict):
-    return {"ok": True, "records": [], "sanity": {"ok": True},
-            "names": list(executor.geom_bindings.keys())}
+    names = list(executor.geom_bindings.keys())
+    if hasattr(executor, "list_study"):
+        try:
+            for item in executor.list_study():
+                if item.get("component") == "GEOM" and item["name"] not in names:
+                    names.append(item["name"])
+        except Exception:
+            pass
+    return {"ok": True, "records": [], "sanity": {"ok": True}, "names": names}
 
 
 @tool("measure", category="query",
@@ -32,6 +39,9 @@ def tool_measure(executor, args: dict):
     geompy = executor.namespace["geompy"]
     out = {}
     for name in args["names"]:
-        shape = executor.geom_bindings.get(name)
+        try:
+            shape, _ = get_shape(executor, name)
+        except (KeyError, LookupError, ValueError):
+            shape = None
         out[name] = _shape_info(geompy, shape) if shape is not None else None
     return {"ok": True, "records": [], "sanity": {"ok": True}, "measurements": out}

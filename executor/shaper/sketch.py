@@ -4,9 +4,10 @@ import math
 import re
 
 from executor.shaper.state import (
-    CONSTRUCTION, PUBLISH_LINE, Constraint, Entity, Sketch, check_id, construction_info,
-    KIND_TYPES, forget, geometry, history_index, new_name, offset_plane, record, sketch_frame, subshapes,
-    restore, run, sketch_of, snapshot, solver_error, state, status, tool, transaction,
+    CONSTRUCTION, PUBLISH_LINE, Constraint, Entity, Sketch, attach_part_records, check_id,
+    construction_info, ensure_object, KIND_TYPES, forget, geometry, history_index, new_name,
+    offset_plane, record, sketch_frame, subshapes, restore, run, sketch_of, snapshot,
+    solver_error, state, status, tool, transaction,
 )
 
 # plane -> the world axes lying in it, offered as sketch references
@@ -116,6 +117,8 @@ def tool_create_sketch(executor, args: dict):
         face, of = plane.get("face"), plane.get("of")
         if not isinstance(face, str):
             raise ValueError(f"face must be an id like \"F2\", got {face!r}")
+        if isinstance(of, str) and of not in st.objects:
+            ensure_object(executor, of)
         if not isinstance(of, str) or (of not in st.objects):
             raise ValueError(f"of must name a built shape, got {of!r}")
         if st.objects[of] in CONSTRUCTION:
@@ -129,7 +132,7 @@ def tool_create_sketch(executor, args: dict):
             raise ValueError(f"{face} of {of} is not flat: a sketch needs a flat face")
         target = f'model.selection("FACE", {subs[face].naming!r})'
         refs = [of]
-    elif isinstance(plane, str) and st.objects.get(plane) == "plane":
+    elif isinstance(plane, str) and (st.objects.get(plane) == "plane" or (ensure_object(executor, plane) and st.objects.get(plane) == "plane")):
         normal = construction_info(executor, plane)["normal"]
         target = f'model.selection("FACE", {plane!r})'
         refs = [plane]
@@ -166,6 +169,7 @@ def tool_create_sketch(executor, args: dict):
             f'{name}_{ax} = {name}.addProjection(model.selection("EDGE", '
             f'"PartSet/{ax}"), False)'), out=[f"{name}_{ax}"], recv=name))
     exec_records(st, records)
+    records = attach_part_records(st) + records
     sk = Sketch(name, st.ns[name], axes)
     st.sketches[name] = sk
     try:
@@ -280,6 +284,8 @@ def _plan_entity(executor, sk: Sketch, e, taken: set) -> tuple[str, list]:
         if not isinstance(e.get("construction", True), bool):
             raise ValueError(f"{w}: construction must be true or false")
         st = state(executor)
+        if isinstance(of, str) and of not in st.objects:
+            ensure_object(executor, of)
         if not isinstance(of, str) or of not in st.objects:
             raise ValueError(f"{w}: of must name a built shape, got {of!r}")
         order = history_index(st)

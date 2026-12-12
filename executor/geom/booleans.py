@@ -1,6 +1,6 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-from executor.geom.helpers import _check_shape, tool, _next_name, _publish
+from executor.geom.helpers import _check_shape, get_shape, tool, _next_name, _publish
 
 
 def _colour(shape):
@@ -19,7 +19,7 @@ def _carry_colour(executor, out: dict, result, name: str, op: str, sources: list
     """A boolean result is a new object with no colour (checked live). Copy one
     shared operand colour onto it; distinct colours cannot survive, so say so
     (task 246)."""
-    shapes = [executor.geom_bindings[s] for s in sources]
+    shapes = [get_shape(executor, s)[0] for s in sources]
     cols = [_colour(s) for s in shapes]
     if not any(cols):
         return out
@@ -47,7 +47,9 @@ def _carry_colour(executor, out: dict, result, name: str, op: str, sources: list
       arg_types={})
 def tool_fuse(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shapes = [executor.geom_bindings[s] for s in args["shapes"]]
+    pairs = [get_shape(executor, s) for s in args["shapes"]]
+    shapes = [p[0] for p in pairs]
+    refs = [p[1] for p in pairs]
     if len(shapes) == 2:
         result = geompy.MakeFuse(shapes[0], shapes[1])
         fn = "MakeFuse"
@@ -61,10 +63,9 @@ def tool_fuse(executor, args: dict):
     _publish(executor, result, name)
 
     if len(shapes) == 2:
-        args_list = [{"kind": "ref", "value": args["shapes"][0]},
-                     {"kind": "ref", "value": args["shapes"][1]}]
+        args_list = [refs[0], refs[1]]
     else:
-        args_list = [{"kind": "list", "value": [{"kind": "ref", "value": s} for s in args["shapes"]]}]
+        args_list = [{"kind": "list", "value": refs}]
 
     return _carry_colour(executor, {
         "ok": True,
@@ -84,19 +85,19 @@ def tool_fuse(executor, args: dict):
       arg_types={})
 def tool_cut(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    main = executor.geom_bindings[args["main"]]
-    tools = [executor.geom_bindings[t] for t in args["tools"]]
+    main, main_ref = get_shape(executor, args["main"])
+    tool_pairs = [get_shape(executor, t) for t in args["tools"]]
+    tools = [p[0] for p in tool_pairs]
+    tool_refs = [p[1] for p in tool_pairs]
 
     if len(tools) == 1:
         result = geompy.MakeCut(main, tools[0])
         fn = "MakeCut"
-        args_list = [{"kind": "ref", "value": args["main"]},
-                     {"kind": "ref", "value": args["tools"][0]}]
+        args_list = [main_ref, tool_refs[0]]
     else:
         result = geompy.MakeCutList(main, tools)
         fn = "MakeCutList"
-        args_list = [{"kind": "ref", "value": args["main"]},
-                     {"kind": "list", "value": [{"kind": "ref", "value": t} for t in args["tools"]]}]
+        args_list = [main_ref, {"kind": "list", "value": tool_refs}]
 
     is_valid, msg = _check_shape(geompy, result)
     if not is_valid:
@@ -121,7 +122,9 @@ def tool_cut(executor, args: dict):
       arg_types={})
 def tool_common(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shapes = [executor.geom_bindings[s] for s in args["shapes"]]
+    pairs = [get_shape(executor, s) for s in args["shapes"]]
+    shapes = [p[0] for p in pairs]
+    refs = [p[1] for p in pairs]
     result = geompy.MakeCommonList(shapes)
     is_valid, msg = _check_shape(geompy, result)
     if not is_valid:
@@ -132,7 +135,7 @@ def tool_common(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeCommonList",
-            "args": [{"kind": "list", "value": [{"kind": "ref", "value": s} for s in args["shapes"]]}],
+            "args": [{"kind": "list", "value": refs}],
             "out_vars": [name],
             "publish": [name],
         }],
@@ -146,21 +149,22 @@ def tool_common(executor, args: dict):
       arg_types={})
 def tool_partition(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shapes = [executor.geom_bindings[s] for s in args["shapes"]]
-    tools = [executor.geom_bindings[t] for t in args.get("tools", [])]
+    shape_pairs = [get_shape(executor, s) for s in args["shapes"]]
+    tool_pairs = [get_shape(executor, t) for t in args.get("tools", [])]
+    shapes = [p[0] for p in shape_pairs]
+    tools = [p[0] for p in tool_pairs]
     result = geompy.MakePartition(shapes, tools)
     is_valid, msg = _check_shape(geompy, result)
     if not is_valid:
         return {"ok": False, "error": f"partition: CheckShape failed ({msg})"}
     name = _next_name(executor, "part")
     _publish(executor, result, name)
-    tools_refs = args.get("tools", [])
     return _carry_colour(executor, {
         "ok": True,
         "records": [{
             "fn": "MakePartition",
-            "args": [{"kind": "list", "value": [{"kind": "ref", "value": s} for s in args["shapes"]]},
-                     {"kind": "list", "value": [{"kind": "ref", "value": t} for t in tools_refs]}],
+            "args": [{"kind": "list", "value": [p[1] for p in shape_pairs]},
+                     {"kind": "list", "value": [p[1] for p in tool_pairs]}],
             "out_vars": [name],
             "publish": [name],
         }],

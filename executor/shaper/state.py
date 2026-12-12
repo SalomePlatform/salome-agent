@@ -84,6 +84,18 @@ def _wrap(ent):
     return getattr(SketchAPI, "SketchAPI_" + f.getKind()[len("Sketch"):])(f)
 '''
 
+ATTACH_PART_HELPER = '''def _attach_part(name):
+    import ModelAPI
+    for _f in model.moduleDocument().allFeatures():
+        if _f.getKind() == "Part":
+            _rp = ModelAPI.modelAPI_ResultPart(_f.firstResult())
+            if _rp.data().name() == name:
+                if not _rp.isActivated():
+                    _rp.activate()
+                return _rp.partDoc()
+    raise LookupError(f"no existing SHAPER part named {name!r}")
+'''
+
 PREAMBLE = ('from salome.shaper import model\n'
             'import SketchAPI\n'
             'from SketchAPI import SketchAPI_Point\n'
@@ -126,16 +138,35 @@ class Sketch:
         self.baseline: dict | None = None
 
 
+class _ForeignFeature:
+    """Read-only proxy for a pre-existing SHAPER feature/result in an attached Part."""
+
+    def __init__(self, feat, res=None):
+        self._feat = feat
+        self._res = res
+
+    def feature(self):
+        return self._feat
+
+
 class ShaperState:
-    def __init__(self, ns):
+    def __init__(self, ns, *, created_part=None):
         self.ns = ns
         self.sketches: dict[str, Sketch] = {}
         # published feature name -> kind ("face", "solid", ...)
         self.objects: dict[str, str] = {}
         # group name -> the shape its sub-shapes belong to (make_group)
         self.groups: dict[str, str] = {}
+        # pre-existing SHAPER results attached from an existing Part (never forgotten)
+        self.foreign: set[str] = set()
+        # name of the attached existing Part (None when using a new Part)
+        self.attached_part: str | None = None
+        self._created_part = created_part
         # the sketch being edited (executor/shaper/editing.py), or None
         self.editing: str | None = None
+
+    def owned_objects(self) -> set[str]:
+        return set(self.objects) - self.foreign
 
 
 def model():
@@ -164,10 +195,176 @@ def state(executor) -> ShaperState:
         _USED = True
         ns = {"model": model(), "SketchAPI": SketchAPI, "SketchAPI_Point": SketchAPI_Point}
         with transaction() as m:
-            ns["shaper_doc"] = m.addPart(m.moduleDocument()).document()
+            part = m.addPart(m.moduleDocument())
+            ns["shaper_doc"] = part.document()
         exec(NAME_HELPER, ns)
-        st = executor.__dict__["shaper_state"] = ShaperState(ns)
+        st = executor.__dict__["shaper_state"] = ShaperState(ns, created_part=part.feature())
     return st
+
+
+def _feature_kind(feat, res) -> str:
+    kind = feat.getKind()
+    if kind == "Point":
+        return "point"
+    if kind == "Axis":
+        return "axis"
+    if kind == "Plane":
+        return "plane"
+    if kind == "Group":
+        return "group"
+    if res is not None and res.shape() is not None:
+        return res.shape().shapeTypeStr().lower()
+    return "shape"
+
+
+def _index_part_features(st: ShaperState, pdoc) -> None:
+    for feat in pdoc.allFeatures():
+        if feat.getKind() == "Sketch":
+            continue
+        for res in feat.results():
+            if res.shape() is None:
+                continue
+            rname = res.data().name()
+            if rname and rname not in st.objects:
+                st.objects[rname] = _feature_kind(feat, res)
+                st.ns[rname] = _ForeignFeature(feat, res)
+                st.foreign.add(rname)
+
+
+def _find_part_with_object(name: str):
+    """Search existing SHAPER Parts in moduleDocument for a result named `name`."""
+    import ModelAPI
+    m = model()
+    part_set = m.moduleDocument()
+    for pf in part_set.allFeatures():
+        if pf.getKind() != "Part":
+            continue
+        first = pf.firstResult()
+        if first is None:
+            continue
+        rp = ModelAPI.modelAPI_ResultPart(first)
+        if not rp.isActivated():
+            with transaction():
+                rp.activate()
+        pdoc = rp.partDoc()
+        if pdoc is None:
+            continue
+        for feat in pdoc.allFeatures():
+            if feat.getKind() == "Sketch":
+                continue
+            for res in feat.results():
+                if res.shape() is not None and res.data().name() == name:
+                    return rp.data().name(), pdoc, pf
+    return None
+
+
+def _foreign_alive(st: ShaperState, name: str) -> bool:
+    if name not in st.foreign:
+        return True
+    obj = st.ns.get(name)
+    if not isinstance(obj, _ForeignFeature):
+        return False
+    feat = obj._feat
+    if not hasattr(feat, "data"):
+        return True
+    try:
+        data = feat.data()
+        if data is None:
+            return False
+        if hasattr(data, "isValid") and not data.isValid():
+            return False
+    except Exception:
+        return False
+    return True
+
+
+def evict_stale(executor) -> None:
+    """Drop cached SHAPER state when its Part document was closed or its
+    cached foreign features became invalid (e.g. after File -> New study)."""
+    st = executor.__dict__.get("shaper_state")
+    if st is None:
+        return
+    doc = st.ns.get("shaper_doc")
+    if doc is not None and hasattr(doc, "isOpened"):
+        try:
+            opened = bool(doc.isOpened())
+        except Exception:
+            opened = False
+        if not opened:
+            executor.__dict__.pop("shaper_state", None)
+            return
+    if any(not _foreign_alive(st, fname) for fname in list(st.foreign)):
+        for fname in list(st.foreign):
+            st.objects.pop(fname, None)
+            st.ns.pop(fname, None)
+        st.foreign.clear()
+        st.attached_part = None
+
+
+def ensure_object(executor, name) -> bool:
+    """Ensure `name` is in shaper state, attaching to an existing SHAPER Part
+    if `name` is a pre-existing result in the open study."""
+    if not isinstance(name, str) or not name:
+        return False
+    try:
+        st = state(executor)
+    except ImportError:
+        return False
+    if name in st.objects and not _foreign_alive(st, name):
+        for fname in list(st.foreign):
+            st.objects.pop(fname, None)
+            st.ns.pop(fname, None)
+        st.foreign.clear()
+        st.attached_part = None
+    if name in st.objects or name in st.sketches:
+        return True
+    try:
+        found = _find_part_with_object(name)
+    except Exception:
+        return False
+    if found is None:
+        return False
+    part_name, pdoc, part_feat = found
+    if st.attached_part is None:
+        if st.owned_objects() or st.sketches:
+            raise ValueError(
+                f"{name!r} belongs to existing SHAPER part {part_name!r}, while this "
+                "session already built features in a new part — inspect or target "
+                f"{name!r} first before creating new shapes")
+        old_part = st._created_part
+        st._created_part = None
+        if old_part is not None and old_part != part_feat:
+            with transaction() as m:
+                try:
+                    m.moduleDocument().removeFeature(old_part)
+                except Exception:
+                    pass
+            try:
+                import ModelAPI
+                sess = ModelAPI.ModelAPI_Session.get()
+                if hasattr(sess, "setActiveDocument"):
+                    sess.setActiveDocument(pdoc)
+            except Exception:
+                pass
+        st.ns["shaper_doc"] = pdoc
+        st.attached_part = part_name
+    elif st.attached_part != part_name:
+        raise ValueError(
+            f"{name!r} belongs to SHAPER part {part_name!r}, but this session is "
+            f"already editing part {st.attached_part!r}")
+    _index_part_features(st, pdoc)
+    return name in st.objects
+
+
+def attach_part_records(st: ShaperState) -> list[dict]:
+    """Return a result.py binding record when editing an existing Part.
+    Emitted on every mutating call so edit_arg / delete_node never drops it;
+    codegen deduplicates it across the script."""
+    if st.attached_part is None:
+        return []
+    rec = record("AttachPart", f"shaper_doc = _attach_part({st.attached_part!r})")
+    rec["keep"] = True
+    return [rec]
 
 
 def reset(executor) -> None:
@@ -230,6 +427,8 @@ def show(executor, names: list, shown: bool) -> list:
         return []
     feats, done = [], []
     for name in names:
+        if name in st.foreign:
+            continue
         if name in st.sketches:
             feats.append(st.sketches[name].api.feature())
         elif name in st.objects:
@@ -255,6 +454,8 @@ def forget(executor, names: list) -> list:
     gone = []
     with transaction():
         for name in names:
+            if name in st.foreign:
+                continue
             if name in st.sketches:
                 if st.editing == name:
                     st.editing = None
@@ -619,7 +820,10 @@ def sketch_of(executor, name) -> Sketch:
 
 def results_of(executor, name: str) -> list:
     """The published feature's result objects that hold a shape."""
-    feat = state(executor).ns[name].feature()
+    obj = state(executor).ns[name]
+    if isinstance(obj, _ForeignFeature) and obj._res is not None:
+        return [obj._res] if obj._res.shape() is not None else []
+    feat = obj.feature()
     return [r for r in feat.results() if r.shape() is not None]
 
 

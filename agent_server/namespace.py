@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _find_object_factory(salome_kernel):
-    def find_object(name: str):
+    def find_object(name: str, component: str | None = None):
         def walk(sobj):
             it = salome_kernel.myStudy.NewChildIterator(sobj)
             while it.More():
@@ -22,9 +22,12 @@ def _find_object_factory(salome_kernel):
                     return found
                 it.Next()
             return None
-        result = walk(salome_kernel.myStudy.FindObjectID("0:1"))
+        root = (salome_kernel.myStudy.FindComponent(component) if component
+                else salome_kernel.myStudy.FindObjectID("0:1"))
+        result = walk(root) if root is not None else None
         if result is None:
-            raise LookupError(f"no study object named {name!r}")
+            where = f" in {component}" if component else ""
+            raise LookupError(f"no study object named {name!r}{where}")
         return result
     return find_object
 

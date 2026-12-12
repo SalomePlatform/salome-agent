@@ -72,6 +72,8 @@ class Core:
                 out[name] = {"members": dir(obj) if obj is not None else []}
             return {"id": rid, **out}
         if cmd == "list_study":
+            if hasattr(b, "list_study"):
+                return {"id": rid, "objects": b.list_study()}
             salome = b.namespace["salome"]
             objs = []
             root = salome.myStudy.FindObjectID("0:1")
@@ -87,7 +89,15 @@ class Core:
                 return {"id": rid, "ok": False, "error": f"no tool module {module!r}"}
             if cmd == "list_tools":
                 return {"id": rid, "tools": pkg.list_tools(), "module": module}
-            call = lambda: pkg.call_tool(b, req["name"], req["args"], pin=req.get("pin"))
+            if module == "geom":
+                from agent_server.backend import evict_stale_geom
+                evict_stale_geom(b)
+                call = lambda: pkg.call_tool(b, req["name"], req["args"], pin=req.get("pin"))
+            else:
+                from agent_server.backend import evict_stale
+                def call():
+                    evict_stale(b)
+                    return pkg.call_tool(b, req["name"], req["args"], pin=req.get("pin"))
             limit = getattr(pkg, "timeout_for", lambda n: None)(req["name"]) or TOOL_TIMEOUT
             r = call() if module == "geom" else b.run_tool(call, limit)
             if r.get("ok"):

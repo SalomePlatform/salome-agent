@@ -110,17 +110,27 @@ def _follow_up(state: dict) -> str:
     return "plan" if _cross_module(state) else "amend"
 
 
-def _amend_module(state: dict, graph) -> str:
+def _amend_module(state: dict, graph, existing: list[dict] | None = None) -> str:
     """The module the request names, else the one that built the study's latest
-    CAD stage, else SHAPER."""
+    CAD stage, else GEOM if the study holds foreign GEOM objects, else SHAPER."""
     from salome_agent.nodes.planner import named_cad_module
 
-    named = named_cad_module(state.get("user_request") or "")
+    text = state.get("user_request") or ""
+    named = named_cad_module(text)
     if named:
         return named
     for b in reversed(graph.blocks):
         if b.module in ("geom", "shaper"):
             return b.module
+    if existing:
+        geom_objs = [o for o in existing if o.get("component") == "GEOM"]
+        sh_objs = [o for o in existing if o.get("component") in ("SHAPER", "SHAPERSTUDY")]
+        vis_geom = [o for o in geom_objs if o.get("visible") is True]
+        vis_sh = [o for o in sh_objs if o.get("visible") is True]
+        if geom_objs and (any(o["name"] in text for o in geom_objs)
+                          or (vis_geom and not vis_sh)
+                          or not sh_objs):
+            return "geom"
     return "shaper"
 
 
@@ -246,12 +256,19 @@ def _amend_node(state: dict, config: "RunnableConfig"):
         readings[turn if reread_of is None else reread_of] = state["image_spec"]
     images = {t: v for t, v in (config["configurable"].get("turn_images") or {}).items()
               if t in readings}
+    from salome_agent.study_context import fetch_existing_study, format_study_context
+
+    existing_study = fetch_existing_study(client)
+    study_ctx = format_study_context(existing_study)
     retries = ((state.get("config") or {}).get("llm") or {}).get("vision_fix_retries", 2)
-    session = amend.AmendSession(graph, client, turn, _amend_module(state, graph), llm=llm,
-                                 images=images, readings=readings,
+    session = amend.AmendSession(graph, client, turn,
+                                 _amend_module(state, graph, existing=existing_study),
+                                 llm=llm, images=images, readings=readings,
                                  view=getattr(client, "mode", None) == "gui",
                                  fix_retries=retries)
     extra = {}
+    if study_ctx:
+        extra["study_context"] = study_ctx
     earlier = _earlier_images(state, skip=reread_of)
     if earlier:
         extra["earlier_images"] = earlier
@@ -463,10 +480,14 @@ def _plan_node(state: dict, config: "RunnableConfig"):
                                "turn_outcome": {"question": refusal, "summary": None}},
                        goto="assemble")
     llm = config["configurable"]["llm_client"]
+    client = config["configurable"].get("executor_client")
     detail = state["config"]["policy"].get("plan_detail", "balanced")
     log.info("planning... (plan_detail=%s)", detail)
     snap0 = _usage_snap(llm)
     t0 = time.monotonic()
+    from salome_agent.study_context import fetch_existing_study, format_study_context
+    existing_study = fetch_existing_study(client)
+    study_ctx = format_study_context(existing_study)
     request = state["user_request"]
     if state.get("replan_context"):
         request = f"{request}\n\n{state['replan_context']}"
@@ -477,6 +498,8 @@ def _plan_node(state: dict, config: "RunnableConfig"):
     try:
         image_spec = state.get("image_spec")
         extra = {"image_spec": image_spec} if image_spec else {}
+        if study_ctx:
+            extra["study_context"] = study_ctx
         stage_plans = plan(request, llm, detail, pin_from=state["user_request"], **extra)
     except Exception as e:  # noqa: BLE001
         msg = _llm_endpoint_fatal(e)
@@ -539,6 +562,11 @@ def _run_stage_node(state: dict, config: "RunnableConfig"):
         block = spec.render_upstream(client, upstream)
         if block:
             blocks.append(block)
+    if module in ("geom", "shaper", "smesh"):
+        from salome_agent.study_context import fetch_existing_study, format_study_context
+        study_ctx = format_study_context(fetch_existing_study(client))
+        if study_ctx:
+            blocks.append(study_ctx)
     built = _built_block(state["plan"], state["stages"], idx)
     if built:
         blocks.append(built)

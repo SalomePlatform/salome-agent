@@ -1,7 +1,7 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
 from executor.smesh.state import (
-    REPUBLISH, GeoGroup, group_ref, record, run, shape_ref, state, tool)
+    REPUBLISH, GeoGroup, evaluate, group_ref, record, run, shape_ref, state, tool)
 
 _GEOM_TYPES = {"VERTEX": "vertex", "EDGE": "edge", "FACE": "face", "SOLID": "solid"}
 
@@ -17,16 +17,24 @@ _GEOM_TYPES = {"VERTEX": "vertex", "EDGE": "edge", "FACE": "face", "SOLID": "sol
           "where": {"description": "\"all\", or {\"sorted_by\":\"x|y|z\",\"take\":\"max|min\",\"count\":N (default 1)}, or {\"by_size\":\"longest|shortest|largest|smallest\",\"count\":N (default 1)}, or {\"on_plane\":{\"point\":[x,y,z],\"normal\":[x,y,z]},\"state\":\"on\"}"}},
           "required": ["shape", "sub_type"]})
 def tool_get_subshapes(executor, args: dict):
-    _, owner = shape_ref(executor, args.get("shape"))
+    expr, owner = shape_ref(executor, args.get("shape"))
     if owner == "shaper":
         from executor.shaper.subshapes import tool_get_subshapes as shaper_get
         return shaper_get(executor, args)
+    if owner == "shaper_study":
+        from executor.shaper.state import ensure_object
+        if ensure_object(executor, args.get("shape")):
+            from executor.shaper.subshapes import tool_get_subshapes as shaper_get
+            return shaper_get(executor, args)
+        raise ValueError(
+            f"{args.get('shape')} is an existing SHAPERSTUDY object whose SHAPER Part "
+            "could not be attached — use its existing groups or mesh it directly")
     from executor import geom
     r = geom.call_tool(executor, "get_subshapes", {"where": "all", **args})
     if not r.get("ok"):
         return r
     st = state(executor)
-    geompy, shape = st.ns["geompy"], st.ns[args["shape"]]
+    geompy, shape = st.ns["geompy"], evaluate(st, expr)
     col = {"edge": 0, "face": 1, "solid": 2}.get(args.get("sub_type"))
     subs = []
     for i, c in zip(r["ids"], r["centres"]):
@@ -89,10 +97,27 @@ def tool_name_subshapes(executor, args: dict):
         out = {"ok": True, "records": [rec], "name": name, "sub_type": r["sub_type"],
                "count": r["count"], "measure": r.get("measure")}
         return {**out, "note": note} if note else out
+    if owner == "shaper_study":
+        from executor.shaper.state import ensure_object
+        if ensure_object(executor, shape):
+            r = make_group(executor, shape, ids, name)
+            if not r["ok"]:
+                return r
+            recs = [dict(x) for x in r["records"]]
+            recs[-1]["code"] = recs[-1]["code"] + f"\n_name({name}, {name!r})\n" + REPUBLISH
+            recs[-1]["publish"] = None
+            st.geo_groups[name] = GeoGroup(shape, "shaper", r["sub_type"], key)
+            out = {"ok": True, "records": recs, "name": name, "sub_type": r["sub_type"],
+                   "count": r["count"], "measure": r.get("measure")}
+            return {**out, "note": note} if note else out
+        raise ValueError(
+            f"{shape} is an existing SHAPERSTUDY object whose SHAPER Part "
+            "could not be attached — use its existing groups or mesh it directly")
     if not isinstance(ids, list) or not ids or not all(isinstance(i, int) for i in ids):
         raise ValueError(f"ids of a GEOM shape are integers from get_subshapes, got {ids!r}")
     geompy = st.ns["geompy"]
-    types = {_GEOM_TYPES.get(str(geompy.GetSubShape(st.ns[expr], [i]).GetShapeType()))
+    shape_obj = evaluate(st, expr)
+    types = {_GEOM_TYPES.get(str(geompy.GetSubShape(shape_obj, [i]).GetShapeType()))
              for i in ids}
     if len(types) != 1 or None in types:
         raise ValueError("ids must all be vertices, all edges, all faces or all solids")
@@ -101,7 +126,7 @@ def tool_name_subshapes(executor, args: dict):
     run(st, code)
     st.geo_groups[name] = GeoGroup(shape, "geom", sub_type, key)
     props = geompy.BasicProperties(st.ns[name])
-    rec = record("CreateGroup", code, out=[name], refs=[shape])
+    rec = record("CreateGroup", code, out=[name], refs=[] if owner == "geom_study" else [shape])
     out = {"ok": True, "records": [rec], "name": name, "sub_type": sub_type,
            "count": len(ids), "measure": {"length": props[0], "area": props[1],
                                           "volume": props[2]}}

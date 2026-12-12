@@ -4,8 +4,9 @@ import math
 
 from executor.shaper.sketch import exec_records
 from executor.shaper.state import (
-    CONSTRUCTION, PUBLISH_LINE, construction_info, forget, measure, new_name, publish_study,
-    raw_box, record, results_of, run, sketch_frame, sketch_of, state, tool, transaction,
+    CONSTRUCTION, PUBLISH_LINE, _ForeignFeature, attach_part_records, construction_info,
+    ensure_object, forget, measure, new_name, publish_study, raw_box, record, results_of,
+    run, sketch_frame, sketch_of, state, tool, transaction,
 )
 
 _AXES = ("OX", "OY", "OZ")
@@ -33,6 +34,8 @@ def _base_selections(executor, base) -> tuple[list, list]:
     for name in names:
         if not isinstance(name, str):
             raise ValueError(f"base must be a published name, got {name!r}")
+        if name not in st.sketches and name not in st.objects:
+            ensure_object(executor, name)
         if name in st.sketches:
             if _nested_regions(st.sketches[name]):
                 raise ValueError(
@@ -50,8 +53,11 @@ def _base_selections(executor, base) -> tuple[list, list]:
 
 
 def _result_selections(st, name: str) -> list:
-    feat = st.ns[name].feature()
-    results = [r for r in feat.results() if r.shape() is not None]
+    obj = st.ns[name]
+    if isinstance(obj, _ForeignFeature) and obj._res is not None:
+        results = [obj._res] if obj._res.shape() is not None else []
+    else:
+        results = [r for r in obj.feature().results() if r.shape() is not None]
     if results and all(r.isConcealed() for r in results):
         owners = {a.owner().data().name() for r in results for a in r.data().refsToMe()}
         users = [o for o in st.objects if o in owners]
@@ -60,7 +66,7 @@ def _result_selections(st, name: str) -> list:
         raise ValueError(f"{name} was used up by {by}, which replaced it — use {use}, "
                          f"or build a new shape instead of {name}")
     return [f'model.selection("{r.shape().shapeTypeStr()}", {r.data().name()!r})'
-            for r in feat.results() if r.shape() is not None]
+            for r in results]
 
 
 def _unknown(st, name) -> str:
@@ -103,6 +109,7 @@ def _build(executor, name: str, fn: str, code: str, refs: list, kind: str,
     if not err:
         st.objects[name] = kind
         try:
+            recs = attach_part_records(st) + recs
             recs, note = _carry_colour(st, name, refs, recs)
             publish_study(executor)
             info = (construction_info(executor, name) if kind in CONSTRUCTION
@@ -258,6 +265,8 @@ def _boolean_extrusion(executor, args: dict, op: str) -> dict:
     sels, refs = _base_selections(executor, args.get("base"))
     target = args.get("target")
     if target not in st.objects:
+        ensure_object(executor, target)
+    if target not in st.objects:
         raise ValueError(_unknown(st, target))
     _not_construction(st, target)
     targets = _result_selections(st, target)
@@ -368,6 +377,8 @@ def _operands(executor, names, field: str) -> tuple[list, list]:
         raise ValueError(f"{field} must be a non-empty list of names")
     sels = []
     for name in names:
+        if name not in st.sketches and name not in st.objects:
+            ensure_object(executor, name)
         if name in st.sketches:
             raise ValueError(f"{name!r} is a sketch — make a face from it first "
                              "(make_face) or a solid (extrude)")
@@ -530,13 +541,15 @@ def tool_measure(executor, args: dict):
     st = state(executor)
     out = {}
     for name in args.get("names") or []:
+        if name not in st.sketches and name not in st.objects:
+            ensure_object(executor, name)
         if name in st.sketches:
             out[name] = status(executor, st.sketches[name])
         elif st.objects.get(name) in CONSTRUCTION:
             out[name] = construction_info(executor, name)
         elif name in st.objects:
             out[name] = measure(executor, name)
-            results = st.ns[name].feature().results()
+            results = results_of(executor, name)
             if results and all(r.isConcealed() for r in results):
                 out[name]["concealed"] = True
         else:

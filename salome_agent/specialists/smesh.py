@@ -27,6 +27,18 @@ sets how the whole mesh is built:
   dimension.
 Call one of these per mesh; a second one replaces the first.
 
+When the request targets an existing `SMESH` mesh listed under "Objects already
+in the study", do not call create_mesh: inspect it with mesh_info first if you
+need its current shape, hypotheses or groups, then refine or edit it directly
+under its existing name (local_size, mesh_tetra, mesh_hexa, group_on_geometry,
+clear_mesh, convert_to_quadratic, compute, export_mesh) and pass that name to
+finish_stage. If `mesh_info` reports `shape: None` (an imported mesh with no
+underlying geometry), do not invent a replacement shape or create a new mesh:
+in a chat turn, change nothing and call `finish_turn(question=...)` warning the
+user that the mesh has no geometry and asking whether they want a new geometry
+and mesh built; in a planned stage, leave the mesh untouched and report the
+limitation via `finish_stage(..., request_conflict=...)`.
+
 Local control works on named parts of the shape. get_subshapes lists the
 faces, edges or solids of a shape with their ids, centres and sizes;
 name_subshapes publishes some of them as a named group (e.g. "inlet"). The

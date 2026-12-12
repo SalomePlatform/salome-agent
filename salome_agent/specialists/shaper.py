@@ -55,6 +55,12 @@ make_cone, make_torus, one call each -- or from a sketch or face: extrude,
 extrude_cut (a pocket in a solid), extrude_fuse (a boss on a solid), revolve.
 Pick whichever builds the shape in the fewest calls.
 Every feature reply carries its measure (volume, area, face count, valid).
+
+When the request targets an existing `SHAPERSTUDY` object listed under "Objects
+already in the study", call measure or get_subshapes on its exact name first (so
+the session attaches to its SHAPER Part), then apply SHAPER operations on it
+directly (fillet_edges, chamfer_edges, cut, fuse, create_sketch on a face,
+extrude_cut, make_group, ...). Do not rebuild the existing object.
 {verify}
 When done, call finish_stage(result_names) with the published names that
 matter (sketches, faces or solids). It is refused while a sketch it uses has
