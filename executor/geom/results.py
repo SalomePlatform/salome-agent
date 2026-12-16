@@ -240,9 +240,13 @@ def shape_status(geompy, shape) -> dict:
 
 
 def check_results(executor, names: list) -> dict:
+    from executor.geom.helpers import get_shape
     geompy = executor.namespace["geompy"]
     out = {}
     for name in names:
-        shape = executor.geom_bindings.get(name)
+        try:
+            shape, _ = get_shape(executor, name)
+        except (KeyError, LookupError, ValueError):
+            shape = None
         out[name] = {"status": "missing"} if shape is None else shape_status(geompy, shape)
     return out

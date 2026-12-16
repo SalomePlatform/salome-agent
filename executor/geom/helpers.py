@@ -50,10 +50,15 @@ def _next_name(executor, prefix: str) -> str:
 
 def get_shape(executor, name: str) -> tuple:
     """Resolve `name` to (shape_obj, ArgRef). Checks session `geom_bindings`
-    first, then falls back to existing study objects in GEOM (returning a
-    `"study"` ArgRef without adding `name` to `geom_bindings`)."""
+    (and renamed session display aliases) first, then falls back to existing
+    study objects in GEOM (returning a `"study"` ArgRef without adding `name`
+    to `geom_bindings`)."""
     if name in executor.geom_bindings:
         return executor.geom_bindings[name], {"kind": "ref", "value": name}
+    study_names = getattr(executor, "study_names", None) or {}
+    for var, disp in study_names.items():
+        if disp == name and var in executor.geom_bindings:
+            return executor.geom_bindings[var], {"kind": "ref", "value": var}
     salome = (getattr(executor, "namespace", None) or {}).get("salome")
     if salome is not None and hasattr(getattr(salome, "myStudy", None), "FindObjectByName"):
         from agent_server.backend import resolve_study_object

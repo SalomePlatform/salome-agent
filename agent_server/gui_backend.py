@@ -10,7 +10,7 @@ else:
     from PyQt5.QtCore import QObject, pyqtSignal as _Signal, Qt
 
 from agent_server.backend import (
-    _owned_names, display_names, forget_names, hide_names, list_study_inventory,
+    _owned_names, display_names, forget_names, hide_names, list_study_inventory, rename_in_study,
 )
 from agent_server.limits import MAIN_THREAD_TIMEOUT, REFRESH_TIMEOUT
 from executor import geom
@@ -80,12 +80,14 @@ class GuiBackend:
         self.namespace = build_namespace(True)
         self.name_prefix = ""
         self.geom_bindings: dict = {}
+        self.study_names: dict = {}
         self._poisoned = False
 
     def begin_session(self, run_id):
         self.name_prefix = f"sa_{run_id}_" if run_id else ""
         geom.reset_counters()
         self.geom_bindings.clear()
+        self.study_names.clear()
 
     def end_session(self):
         pass
@@ -136,11 +138,26 @@ class GuiBackend:
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
             r = forget_names(self.namespace, self.geom_bindings, names, erase=sg.Erase,
-                             owned=_owned_names(self), name_prefix=self.name_prefix)
+                             owned=_owned_names(self), name_prefix=self.name_prefix,
+                             study_names=self.study_names)
             try:
                 sg.UpdateView()
             except Exception:
                 pass
+            return r
+        return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
+
+    def rename(self, old_name, new_name, component=None):
+        def _do():
+            import libSALOME_Swig
+            sg = libSALOME_Swig.SALOMEGUI_Swig()
+            vis = getattr(sg, "IsInCurrentView", None)
+            r = rename_in_study(self, old_name, new_name, component=component, is_visible=vis)
+            if r.get("ok"):
+                try:
+                    sg.updateObjBrowser()
+                except Exception:
+                    pass
             return r
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
 
@@ -149,7 +166,8 @@ class GuiBackend:
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
             r = display_names(self.namespace, names, sg.Display,
-                              owned=_owned_names(self), name_prefix=self.name_prefix)
+                              owned=_owned_names(self), name_prefix=self.name_prefix,
+                              study_names=self.study_names)
             sg.UpdateView()
             return r
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
@@ -159,7 +177,8 @@ class GuiBackend:
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
             r = hide_names(self.namespace, names, sg.Erase,
-                           owned=_owned_names(self), name_prefix=self.name_prefix)
+                           owned=_owned_names(self), name_prefix=self.name_prefix,
+                           study_names=self.study_names)
             sg.UpdateView()
             return r
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
@@ -197,10 +216,15 @@ class GuiBackend:
     def find_object(self, name):
         def _do():
             fo = self.namespace["find_object"]
-            try:
-                return fo(self.name_prefix + name)
-            except LookupError:
-                return fo(name)
+            for candidate in (self.name_prefix + name, self.study_names.get(self.name_prefix + name),
+                              self.study_names.get(name), name):
+                if not candidate:
+                    continue
+                try:
+                    return fo(candidate)
+                except LookupError:
+                    continue
+            return fo(name)
         return self._invoker.run_on_main(_do, timeout=MAIN_THREAD_TIMEOUT)
 
     def leftovers(self):

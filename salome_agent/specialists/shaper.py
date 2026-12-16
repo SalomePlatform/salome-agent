@@ -65,6 +65,9 @@ extrude_cut, make_group, ...). Do not rebuild the existing object.
 When done, call finish_stage(result_names) with the published names that
 matter (sketches, faces or solids). It is refused while a sketch it uses has
 loose ends. If you abandon an attempt, call discard on what you built for it.
+When the user asks to give an object (new or pre-existing) a specific name in
+the Object Browser, call rename_object(name, new_name); for objects built in
+this session, keep using their original handle in finish_stage and later calls.
 
 Tool calls are cheap: each one answers in a second or two, anything you build
 can be removed (sketch_remove, discard), and nothing is final until
@@ -161,7 +164,7 @@ PLANNER_TOOL_LINES = {
     "measure": "area, volume, face count, validity of shaper objects",
 }
 CORE_TOOLS = frozenset(PLANNER_TOOL_LINES) | {"make_box", "make_cylinder",
-                                              "set_color", "translate"}
+                                              "set_color", "rename_object", "translate"}
 PLANNER_TOOL_LINES.update({
     "make_box": "box from dx, dy, dz, centred at a point",
     "make_box_two_pnt": "box between two opposite corners",
@@ -178,6 +181,7 @@ PLANNER_TOOL_LINES.update({
     "basic_properties": "length, area, volume of a shape",
     "set_color": "colour of a shape",
     "set_transparency": "transparency of a shape",
+    "rename_object": "rename a shape, sketch or group in the SALOME Object Browser",
     "translate": "move a shape by dx, dy, dz",
     "rotate": "rotate a shape about an axis",
     "mirror": "mirror a shape across a plane, axis or point, optionally keeping the original",

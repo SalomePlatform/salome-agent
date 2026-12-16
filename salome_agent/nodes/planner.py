@@ -167,7 +167,9 @@ Existing study objects:
     adding groups, recomputing), or exporting an existing `GEOM`, `SHAPER`,
     `SHAPERSTUDY`, or `SMESH` object uses module `smesh`.
   - CAD operations (fillet, chamfer, boolean, transform, sketch on face, measure)
-    on an existing `SHAPER` or `SHAPERSTUDY` object use module `shaper`."""
+    on an existing `SHAPER` or `SHAPERSTUDY` object use module `shaper`.
+  - Renaming an existing object uses its owning module: `GEOM` -> `geom`,
+    `SHAPER`/`SHAPERSTUDY` -> `shaper`, `SMESH` -> `smesh` (tool `rename_object`)."""
 
 
 def plan(request: str, llm, detail: str = "balanced",

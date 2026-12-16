@@ -72,7 +72,10 @@ boxes and moves the part for you.
 Every transform (translate, rotate, ...) produces a NEW shape that does not
 inherit the source's colour. So apply display properties (set_color,
 set_transparency, set_display_mode) LAST, once, on the final shape — after
-every primitive, boolean and transform.
+every primitive, boolean and transform. When the user asks to give a shape (new
+or pre-existing) a specific name in the Object Browser, call
+rename_object(name, new_name); for shapes built in this session, keep using
+their original handle in finish_stage.
 
 To act on specific edges or faces (e.g. "fillet the top four edges"), first
 call get_subshapes to get their integer ids -- by where = "all", a centre

@@ -67,11 +67,37 @@ def apply_edit(client, graph: BuildGraph, node_id: str, param: str, value):
     return new, ids
 
 
+def _revert_foreign_renames(client, graph: BuildGraph, ids) -> None:
+    """Invert dropped rename_object nodes targeting foreign (pre-existing)
+    objects so /undo restores their original study names without ever deleting
+    the underlying objects."""
+    for nid in sorted(ids, key=_num, reverse=True):
+        node = graph.nodes.get(nid)
+        if node is None or node.tool != "rename_object":
+            continue
+        if not any(r.get("keep") for r in node.records) or graph.receivers(nid):
+            continue
+        old_name = node.tool_args.get("name")
+        new_name = node.tool_args.get("new_name")
+        if not old_name or not new_name or old_name == new_name:
+            continue
+        inv_args = {"name": new_name, "new_name": old_name}
+        if node.tool_args.get("mesh"):
+            inv_args["mesh"] = node.tool_args["mesh"]
+        if node.module == "geom":
+            r = client.call_tool("rename_object", inv_args)
+        else:
+            r = client.call_tool("rename_object", inv_args, module=node.module)
+        if not r.get("ok"):
+            raise ReplayFailed(nid, r.get("error") or "could not revert rename")
+
+
 def apply_delete(client, graph: BuildGraph, node_id: str):
     owners = {o for nid in graph.affected(node_id) for o in graph.receivers(nid)}
     new = graph.copy()
     removed = [n.id for n in new.delete(node_id)]
     ids = sorted({nid for o in owners if o in new.nodes for nid in new.affected(o)}, key=_num)
+    _revert_foreign_renames(client, graph, removed)
     _swap(client, graph, new, ids, removed)
     return new, removed
 
@@ -83,12 +109,13 @@ def sync(client, current: BuildGraph, target: BuildGraph) -> BuildGraph:
     rebuild: set[str] = set()
     for nid in changed:
         rebuild |= set(target.rebuilt_by(nid))
-    for nid in cur:
-        if nid not in tgt:
-            for o in current.receivers(nid):
-                if o in tgt:
-                    rebuild |= set(target.affected(o))
-    drop = [nid for nid in cur if nid not in tgt] + [nid for nid in rebuild if nid in cur]
+    dropped_only = [nid for nid in cur if nid not in tgt]
+    for nid in dropped_only:
+        for o in current.receivers(nid):
+            if o in tgt:
+                rebuild |= set(target.affected(o))
+    _revert_foreign_renames(client, current, dropped_only)
+    drop = dropped_only + [nid for nid in rebuild if nid in cur]
     _forget(client, _vars(current, drop))
     out = target.copy()
     replay(client, out, rebuild)
@@ -96,6 +123,7 @@ def sync(client, current: BuildGraph, target: BuildGraph) -> BuildGraph:
 
 
 def rebuild_all(client, graph: BuildGraph, extra_names=()) -> BuildGraph:
+    _revert_foreign_renames(client, graph, list(graph.nodes))
     _forget(client, sorted(set(graph.all_out_vars()) | set(extra_names)))
     out = graph.copy()
     replay(client, out, list(out.nodes))

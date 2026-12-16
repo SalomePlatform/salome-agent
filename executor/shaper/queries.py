@@ -2,9 +2,10 @@
 # LGPL 2.1 or later
 from executor.shaper.features import _unknown
 from executor.shaper.state import (
-    CONSTRUCTION, ensure_object, measure, publish_study, record, results_of, run,
-    shape_status, state, tool, transaction,
+    CONSTRUCTION, attach_part_records, display_name, ensure_object, measure, publish_study,
+    record, resolve_name, results_of, run, shape_status, state, tool, transaction,
 )
+from executor.study_naming import set_sobject_name, validate_study_name
 
 
 def _feature(executor, name) -> str:
@@ -57,10 +58,17 @@ def tool_list_study_objects(executor, args: dict):
     for name, kind in st.objects.items():
         results = st.ns[name].feature().results()
         entry = {"name": name, "kind": kind}
+        if name in st.display_names and st.display_names[name] != name:
+            entry["display_name"] = st.display_names[name]
         if results and all(r.isConcealed() for r in results):
             entry["used_up"] = True
         objects.append(entry)
-    return {"ok": True, "records": [], "sketches": list(st.sketches), "objects": objects}
+    out = {"ok": True, "records": [], "sketches": list(st.sketches), "objects": objects}
+    sk_names = {k: st.display_names[k] for k in st.sketches
+                if k in st.display_names and st.display_names[k] != k}
+    if sk_names:
+        out["sketch_names"] = sk_names
+    return out
 
 
 def _faces_or_self(shape) -> list:
@@ -173,3 +181,92 @@ def tool_set_transparency(executor, args: dict):
         raise ValueError(f"transparency must be a number from 0 to 1, got {t!r}")
     return _display(executor, args.get("shape"), "setTransparency",
                     f"setTransparency({float(t)!r})")
+
+
+def _sync_shaperstudy_names(executor, old_names: list[str], new_name: str) -> None:
+    """Ensure SHAPERSTUDY SObjects reflect the new name if publishToShaperStudy left them behind."""
+    salome = (getattr(executor, "namespace", None) or {}).get("salome")
+    if salome is None or getattr(salome, "myStudy", None) is None:
+        return
+    study = salome.myStudy
+    for i, old in enumerate(old_names):
+        target = new_name if i == 0 else f"{new_name}_{i + 1}"
+        if old == target:
+            continue
+        for sobj in study.FindObjectByName(old, "SHAPERSTUDY"):
+            set_sobject_name(study, sobj, target)
+
+
+@tool("rename_object", category="display",
+      description=("Rename a SHAPER shape, sketch or group (session-built or pre-existing) "
+                   "in the SALOME Object Browser and SHAPER tree. Session handles still work "
+                   "in later calls."),
+      schema={"type": "object", "properties": {
+          "name": {"type": "string", "description": "published handle or current name"},
+          "new_name": {"type": "string", "description": "new name in the Object Browser"}},
+          "required": ["name", "new_name"]})
+def tool_rename_object(executor, args: dict):
+    st = state(executor)
+    raw_name = args.get("name")
+    var = resolve_name(st, raw_name)
+    if var is None:
+        ensure_object(executor, raw_name)
+        var = resolve_name(st, raw_name)
+    if var is None:
+        raise ValueError(_unknown(st, raw_name))
+    new_name = validate_study_name(args.get("new_name"))
+    is_foreign = var in st.foreign
+    old_display = display_name(st, var)
+    obj = st.sketches[var].api if var in st.sketches else st.ns[var]
+    feat = obj.feature()
+    target_res = getattr(obj, "_res", None) if is_foreign else None
+
+    # Check collision against other live features/results in the SHAPER document.
+    for other_var in (*st.sketches, *st.objects):
+        if other_var != var and display_name(st, other_var) == new_name:
+            raise ValueError(f"an object named {new_name!r} already exists in SHAPER")
+    doc = st.ns.get("shaper_doc")
+    if doc is not None and hasattr(doc, "allFeatures"):
+        for other in doc.allFeatures():
+            if other is feat:
+                if target_res is not None:
+                    for r in other.results():
+                        if r is not target_res and r.data().name() == new_name:
+                            raise ValueError(f"an object named {new_name!r} already exists in SHAPER")
+                continue
+            if other.data().name() == new_name or any(r.data().name() == new_name for r in other.results()):
+                raise ValueError(f"an object named {new_name!r} already exists in SHAPER")
+
+    if is_foreign:
+        old_res_names = [target_res.data().name()] if target_res is not None else [old_display]
+        code = f"_rename_in_part(shaper_doc, {var!r}, {new_name!r})"
+        rec = record("rename", code)
+        rec["keep"] = True
+        with transaction():
+            run(st, code)
+        publish_study(executor)
+        _sync_shaperstudy_names(executor, old_res_names, new_name)
+        if new_name != var:
+            st.objects[new_name] = st.objects.pop(var)
+            st.ns[new_name] = st.ns.pop(var)
+            st.foreign.discard(var)
+            st.foreign.add(new_name)
+            if var in st.groups:
+                st.groups[new_name] = st.groups.pop(var)
+        return {"ok": True, "records": attach_part_records(st) + [rec],
+                "name": new_name, "old_name": old_display, "new_name": new_name,
+                "foreign": True}
+
+    old_res_names = [r.data().name() for r in feat.results()] or [old_display]
+    code = f"_name({var}, {new_name!r})"
+    rec = record("rename", code, refs=[var], recv=var)
+    with transaction():
+        run(st, code)
+    publish_study(executor)
+    _sync_shaperstudy_names(executor, old_res_names, new_name)
+    st.display_names[var] = new_name
+    if isinstance(getattr(executor, "study_names", None), dict):
+        executor.study_names[var] = new_name
+    return {"ok": True, "records": attach_part_records(st) + [rec],
+            "name": var, "old_name": old_display, "new_name": new_name,
+            "foreign": False}

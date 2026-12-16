@@ -28,7 +28,12 @@ def tool_list_study_objects(executor, args: dict):
                     names.append(item["name"])
         except Exception:
             pass
-    return {"ok": True, "records": [], "sanity": {"ok": True}, "names": names}
+    out = {"ok": True, "records": [], "sanity": {"ok": True}, "names": names}
+    study_names = getattr(executor, "study_names", None) or {}
+    renamed = {k: v for k, v in study_names.items() if k in executor.geom_bindings and v != k}
+    if renamed:
+        out["display_names"] = renamed
+    return out
 
 
 @tool("measure", category="query",
