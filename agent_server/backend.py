@@ -7,6 +7,7 @@ from io import StringIO
 from typing import Protocol
 
 from executor import geom
+from executor.study_naming import set_sobject_name, validate_study_name
 
 
 def _run_with_timeout(code: str, namespace: dict, timeout: float) -> dict:
@@ -48,8 +49,38 @@ def _run_with_timeout(code: str, namespace: dict, timeout: float) -> dict:
 _SHAPE_COMPONENTS = ("GEOM", "SHAPERSTUDY")
 
 
-def _find(study, name, components=_SHAPE_COMPONENTS):
-    return [sobj for comp in components for sobj in study.FindObjectByName(name, comp)]
+def _is_live_sobject(sobj) -> bool:
+    if sobj is None:
+        return False
+    if hasattr(sobj, "GetAllAttributes"):
+        return bool(sobj.GetAllAttributes())
+    return True
+
+
+def _alias_targets(name: str, study_names: dict | None) -> list[str]:
+    targets = [name]
+    if study_names:
+        mapped = study_names.get(name)
+        if mapped and mapped not in targets:
+            targets.append(mapped)
+        for var, disp in study_names.items():
+            if disp == name and var not in targets:
+                targets.append(var)
+    return targets
+
+
+def _find(study, name, components=_SHAPE_COMPONENTS, study_names: dict | None = None):
+    out, seen = [], set()
+    for target in _alias_targets(name, study_names):
+        for comp in components:
+            for sobj in study.FindObjectByName(target, comp):
+                if not _is_live_sobject(sobj):
+                    continue
+                sid = sobj.GetID()
+                if sid not in seen:
+                    seen.add(sid)
+                    out.append(sobj)
+    return out
 
 
 def _is_owned(name: str, owned, name_prefix: str) -> bool:
@@ -59,17 +90,21 @@ def _is_owned(name: str, owned, name_prefix: str) -> bool:
 
 
 def forget_names(namespace: dict, geom_bindings: dict, names: list, erase=None,
-                 *, owned=None, name_prefix: str = "") -> dict:
+                 *, owned=None, name_prefix: str = "", study_names: dict | None = None) -> dict:
     """erase(entry), when given, takes the object out of the viewer first —
     removing the study object alone leaves its presentation on screen."""
     study = namespace["salome"].myStudy
     builder = study.NewBuilder()
     removed = []
     for name in names:
-        if not _is_owned(name, owned, name_prefix):
+        keys = [name]
+        if study_names:
+            keys += [var for var, disp in list(study_names.items()) if disp == name]
+        if not any(_is_owned(k, owned, name_prefix) for k in keys):
             continue
-        geom_bindings.pop(name, None)
-        for sobj in _find(study, name):
+        for k in keys:
+            geom_bindings.pop(k, None)
+        for sobj in _find(study, name, study_names=study_names):
             if erase is not None:
                 try:
                     erase(sobj.GetID())
@@ -78,31 +113,36 @@ def forget_names(namespace: dict, geom_bindings: dict, names: list, erase=None,
             builder.RemoveObjectWithChildren(sobj)
             if name not in removed:
                 removed.append(name)
+        if study_names is not None:
+            for k in keys:
+                study_names.pop(k, None)
     return {"ok": True, "removed": removed}
 
 
 def display_names(namespace: dict, names: list, show,
-                  *, owned=None, name_prefix: str = "") -> dict:
+                  *, owned=None, name_prefix: str = "", study_names: dict | None = None) -> dict:
     study = namespace["salome"].myStudy
     shown = []
     for name in names:
-        if not _is_owned(name, owned, name_prefix):
+        keys = _alias_targets(name, study_names)
+        if not any(_is_owned(k, owned, name_prefix) for k in keys):
             continue
-        for sobj in _find(study, name, ("GEOM",)):
+        for sobj in _find(study, name, ("GEOM",), study_names=study_names):
             show(sobj.GetID())
             shown.append(name)
     return {"ok": True, "shown": shown}
 
 
 def hide_names(namespace: dict, names: list, erase,
-               *, owned=None, name_prefix: str = "") -> dict:
+               *, owned=None, name_prefix: str = "", study_names: dict | None = None) -> dict:
     """Takes objects out of the viewer; they stay in the study."""
     study = namespace["salome"].myStudy
     hidden = []
     for name in names:
-        if not _is_owned(name, owned, name_prefix):
+        keys = _alias_targets(name, study_names)
+        if not any(_is_owned(k, owned, name_prefix) for k in keys):
             continue
-        for sobj in _find(study, name, ("GEOM",)):
+        for sobj in _find(study, name, ("GEOM",), study_names=study_names):
             erase(sobj.GetID())
             hidden.append(name)
     return {"ok": True, "hidden": hidden}
@@ -137,19 +177,29 @@ def clear_study(namespace: dict) -> int:
 
 
 def _owned_names(backend) -> set[str]:
-    names = set(getattr(backend, "geom_bindings", {}) or ())
+    bindings = getattr(backend, "geom_bindings", {}) or {}
+    study_names = getattr(backend, "study_names", {}) or {}
+    names = set(bindings)
+    names.update(study_names[k] for k in bindings if k in study_names)
     sh = backend.__dict__.get("shaper_state") if hasattr(backend, "__dict__") else None
     if sh is not None:
         sh_foreign = getattr(sh, "foreign", set()) or set()
-        names.update(k for k in (getattr(sh, "objects", {}) or ()) if k not in sh_foreign)
-        names.update(getattr(sh, "sketches", {}) or ())
-        names.update(k for k in (getattr(sh, "groups", {}) or ()) if k not in sh_foreign)
+        sh_display = getattr(sh, "display_names", {}) or {}
+        owned_sh = [k for k in (getattr(sh, "objects", {}) or ()) if k not in sh_foreign]
+        owned_sh += list(getattr(sh, "sketches", {}) or ())
+        owned_sh += [k for k in (getattr(sh, "groups", {}) or ()) if k not in sh_foreign]
+        names.update(owned_sh)
+        names.update(sh_display[k] for k in owned_sh if k in sh_display)
     sm = backend.__dict__.get("smesh_state") if hasattr(backend, "__dict__") else None
     if sm is not None:
-        names.update(k for k, v in (getattr(sm, "meshes", {}) or {}).items()
-                     if not getattr(v, "foreign", False))
-        names.update(k for k, v in (getattr(sm, "geo_groups", {}) or {}).items()
-                     if getattr(v, "owner", "") not in ("geom_study", "shaper_study"))
+        sm_display = getattr(sm, "display_names", {}) or {}
+        owned_m = [k for k, v in (getattr(sm, "meshes", {}) or {}).items()
+                   if not getattr(v, "foreign", False)]
+        owned_g = [k for k, v in (getattr(sm, "geo_groups", {}) or {}).items()
+                   if getattr(v, "owner", "") not in ("geom_study", "shaper_study")]
+        names.update(owned_m)
+        names.update(owned_g)
+        names.update(sm_display[k] for k in owned_m + owned_g if k in sm_display)
     return names
 
 
@@ -195,6 +245,7 @@ def evict_stale_geom(backend) -> None:
     bindings = getattr(backend, "geom_bindings", None)
     if not isinstance(bindings, dict):
         return
+    study_names = getattr(backend, "study_names", None)
     for name, obj in list(bindings.items()):
         if hasattr(obj, "_non_existent"):
             try:
@@ -203,6 +254,8 @@ def evict_stale_geom(backend) -> None:
                 dead = True
             if dead:
                 bindings.pop(name, None)
+                if isinstance(study_names, dict):
+                    study_names.pop(name, None)
 
 
 def evict_stale(backend) -> None:
@@ -374,10 +427,115 @@ def resolve_study_object(backend, name: str, components: tuple[str, ...],
     raise ValueError(f"multiple study objects named {name!r}: {desc} — hide the others or rename")
 
 
+def _component_label(comp) -> str:
+    if hasattr(comp, "ComponentDataType"):
+        try:
+            dt = comp.ComponentDataType()
+            if dt:
+                return dt
+        except Exception:
+            pass
+    return comp.GetName()
+
+
+def _walk_study_children(study, parent, comp_name: str, out: list) -> None:
+    it = study.NewChildIterator(parent)
+    while it.More():
+        sobj = it.Value()
+        it.Next()
+        if not _is_live_sobject(sobj):
+            continue
+        if sobj.GetName():
+            out.append((comp_name, sobj))
+        _walk_study_children(study, sobj, comp_name, out)
+
+
+def rename_in_study(backend, old_name: str, new_name: str,
+                    component: str | None = None, is_visible=None) -> dict:
+    """Fallback study-level rename for sub-meshes or non-CAD SALOME components,
+    or direct cmd='rename' calls. Respects ownership: foreign objects stay unowned."""
+    try:
+        new_name = validate_study_name(new_name)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    salome = backend.namespace["salome"]
+    study = salome.myStudy
+    study_names = getattr(backend, "study_names", None)
+    comps = (component,) if component else _AGENT_COMPONENTS
+    sobj, target_comp = None, None
+    for target in _alias_targets(old_name, study_names):
+        try:
+            sobj, target_comp = resolve_study_object(backend, target, comps, is_visible=is_visible)
+            break
+        except LookupError:
+            continue
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+    if sobj is None and component is None and hasattr(study, "FindObjectID"):
+        root = study.FindObjectID("0:1")
+        if root is not None:
+            all_children: list[tuple[str, object]] = []
+            it = study.NewChildIterator(root)
+            while it.More():
+                comp = it.Value()
+                it.Next()
+                _walk_study_children(study, comp, _component_label(comp), all_children)
+            targets = set(_alias_targets(old_name, study_names))
+            found = [(c, s) for c, s in all_children if s.GetName() in targets]
+            if len(found) == 1:
+                target_comp, sobj = found[0]
+            elif len(found) > 1:
+                desc = ", ".join(f"{c} ({s.GetID()})" for c, s in found)
+                return {"ok": False,
+                        "error": f"multiple study objects named {old_name!r}: {desc} — "
+                                 "hide the others or pass component"}
+    if sobj is None:
+        where = f" in {component}" if component else ""
+        return {"ok": False, "error": f"no study object named {old_name!r}{where}"}
+    sid = sobj.GetID()
+    for existing in study.FindObjectByName(new_name, target_comp):
+        if _is_live_sobject(existing) and existing.GetID() != sid:
+            return {"ok": False,
+                    "error": f"an object named {new_name!r} already exists in {target_comp}"}
+    actual_old = sobj.GetName() if hasattr(sobj, "GetName") else old_name
+    set_sobject_name(study, sobj, new_name)
+    if hasattr(sobj, "GetObject"):
+        try:
+            obj = sobj.GetObject()
+        except Exception:
+            obj = None
+        if obj is not None:
+            if target_comp == "SMESH" and hasattr(backend.namespace.get("smesh"), "SetName"):
+                try:
+                    backend.namespace["smesh"].SetName(obj, new_name)
+                except Exception:
+                    pass
+            if hasattr(obj, "SetName"):
+                try:
+                    obj.SetName(new_name)
+                except Exception:
+                    pass
+    if isinstance(study_names, dict):
+        owned = _owned_names(backend)
+        prefix = getattr(backend, "name_prefix", "") or ""
+        if old_name in study_names:
+            study_names[old_name] = new_name
+        elif _is_owned(old_name, owned, prefix):
+            if old_name in getattr(backend, "geom_bindings", {}):
+                study_names[old_name] = new_name
+        else:
+            for var, disp in list(study_names.items()):
+                if disp in (old_name, actual_old):
+                    study_names[var] = new_name
+    return {"ok": True, "old_name": actual_old, "new_name": new_name,
+            "component": target_comp, "entry": sid}
+
+
 class Backend(Protocol):
     name_prefix: str
     namespace: dict
     geom_bindings: dict
+    study_names: dict
 
     def begin_session(self, run_id: str | None) -> None: ...
     def end_session(self) -> None: ...
@@ -385,6 +543,7 @@ class Backend(Protocol):
     def refresh(self, module: str | None) -> None: ...
     def run_tool(self, fn, timeout: float): ...
     def forget(self, names: list) -> dict: ...
+    def rename(self, old_name: str, new_name: str, component: str | None = None) -> dict: ...
     def display(self, names: list) -> dict: ...
     def hide(self, names: list) -> dict: ...
     def view_image(self) -> dict: ...
@@ -406,6 +565,7 @@ class HeadlessBackend:
         self.name_prefix = ""
         self.namespace = self._build(False)
         self.geom_bindings: dict = {}
+        self.study_names: dict = {}
         self._poisoned = False
 
     def begin_session(self, run_id: str | None) -> None:
@@ -414,6 +574,7 @@ class HeadlessBackend:
         self.name_prefix = f"sa_{run_id}_" if run_id else ""
         geom.reset_counters()
         self.geom_bindings.clear()
+        self.study_names.clear()
 
     def end_session(self) -> None:
         pass
@@ -432,7 +593,11 @@ class HeadlessBackend:
 
     def forget(self, names: list) -> dict:
         return forget_names(self.namespace, self.geom_bindings, names,
-                            owned=_owned_names(self), name_prefix=self.name_prefix)
+                            owned=_owned_names(self), name_prefix=self.name_prefix,
+                            study_names=self.study_names)
+
+    def rename(self, old_name: str, new_name: str, component: str | None = None) -> dict:
+        return rename_in_study(self, old_name, new_name, component=component)
 
     def display(self, names: list) -> dict:
         return {"ok": True, "shown": []}
@@ -445,10 +610,15 @@ class HeadlessBackend:
 
     def find_object(self, name: str):
         fo = self.namespace["find_object"]
-        try:
-            return fo(self.name_prefix + name)
-        except LookupError:
-            return fo(name)
+        for candidate in (self.name_prefix + name, self.study_names.get(self.name_prefix + name),
+                          self.study_names.get(name), name):
+            if not candidate:
+                continue
+            try:
+                return fo(candidate)
+            except LookupError:
+                continue
+        return fo(name)
 
     def leftovers(self) -> int:
         return len(study_objects(self.namespace))

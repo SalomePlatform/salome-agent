@@ -230,7 +230,7 @@ def test_a_shaper_amend_offers_shaper_tools_and_the_snapshot_reads_shaper():
     client = ShaperClient()
     spec = _spec(AmendSession(_shaper_graph(), client, 1, "shaper"))
     defs = spec.tools_for(client)
-    assert set(defs) == {"extrude", "edit_arg", "delete_node"} | {n for n, _ in _SMESH_TOOLS}
+    assert set(defs) == {"extrude", "edit_arg", "delete_node", "rename_object"} | {n for n, _ in _SMESH_TOOLS}
     assert "extrusion_1 — bbox [0, 0, 0, 0, 0, 0], area 1, 1 face" in _snapshot(
         client, _shaper_graph())
 

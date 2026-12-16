@@ -29,6 +29,9 @@ Meshes are part of the model. Editing a shape rebuilds the SMESH nodes built
 on it. To mesh or remesh, use the SMESH tools; if they are not in your list,
 call load_tools with the category smesh.
 
+To rename an object in the SALOME Object Browser (a CAD shape, sketch, group,
+mesh, or a pre-existing study object), call rename_object(name, new_name).
+
 Never call delete_node unless the user asked to remove or replace something.
 A request for a new object ("make me a prism") is added alongside what is
 already there, not swapped in. If you cannot tell whether they want to
@@ -64,6 +67,19 @@ DELETE_NODE_DEF = {
     "parameters": {"type": "object", "properties": {
         "node": {"type": "string", "description": "node id, e.g. n4"}},
         "required": ["node"]}}
+
+RENAME_OBJECT_DEF = {
+    "name": "rename_object", "category": "amend",
+    "description": ("Rename an object in the SALOME Object Browser (a CAD shape, sketch, "
+                    "group, mesh, or pre-existing study object). Session handles still "
+                    "work in later calls."),
+    "parameters": {"type": "object", "properties": {
+        "name": {"type": "string", "description": "published handle or current name in the study"},
+        "new_name": {"type": "string", "description": "new name in the Object Browser"},
+        "component": {"type": "string",
+                      "description": "optional study component (GEOM, SHAPER, SHAPERSTUDY, SMESH) "
+                                     "only if two components share the same object name"}},
+        "required": ["name", "new_name"]}}
 
 REREAD_IMAGE_DEF = {
     "name": "reread_image", "category": "amend",
@@ -144,7 +160,8 @@ class AmendSession:
     SMESH tools come with it."""
 
     def __init__(self, graph, client, turn: int, module: str = "geom", *, llm=None,
-                 images=None, readings=None, view: bool = False, fix_retries: int = 2):
+                 images=None, readings=None, view: bool = False, fix_retries: int = 2,
+                 existing_study: list[dict] | None = None):
         self.graph = graph
         self._start = graph.to_dict()
         # turn index -> {"request", "images"}: reference images reread_image reads again
@@ -154,8 +171,10 @@ class AmendSession:
         self.view = view
         self.llm = llm
         self.fix_retries = fix_retries
+        self.existing_study: list[dict] = [dict(o) for o in (existing_study or ())]
         self.rereads: list[tuple[int, dict]] = []
         self.tried_change = False
+        self.study_changed = False
         self._told_unchanged = False
         self.tool_category: dict[str, str] = {}
         self.client = client
@@ -197,7 +216,7 @@ class AmendSession:
         return out or None
 
     def unchanged(self) -> bool:
-        return self.graph.to_dict() == self._start
+        return self.graph.to_dict() == self._start and not self.study_changed
 
     def gate(self, args, call_log, shape_infos) -> str | None:
         """Refuses, once, a finish_turn after an attempted change that left the
@@ -246,6 +265,98 @@ class AmendSession:
         return {"ok": True, "answer": ask_about_view(args.get("question") or "",
                                                      r["image"], refs, self.llm)}
 
+    def _resolve_graph_owner(self, raw_name: str) -> tuple[str, str] | None:
+        """Return (module, canonical_handle) if `raw_name` belongs to this build graph."""
+        nid = self.graph.owner(raw_name)
+        if nid is not None:
+            return self.graph.nodes[nid].module, raw_name
+        dnames = display_names_of(self.graph)
+        for var, disp in dnames.items():
+            if disp == raw_name:
+                nid = self.graph.owner(var)
+                if nid is not None:
+                    return self.graph.nodes[nid].module, var
+        for nid in sorted(self.graph.nodes, key=_num):
+            node = self.graph.nodes[nid]
+            if node.module == "smesh" and node.tool in ("group_on_geometry", "groups_from_geometry"):
+                mesh = node.tool_args.get("mesh")
+                group = node.tool_args.get("group")
+                if raw_name == group or (mesh and group and raw_name == f"{mesh}_{group}"):
+                    return "smesh", raw_name
+        return None
+
+    def _resolve_existing_study(self, raw_name: str, component: str | None = None):
+        """Find a pre-existing study object in `self.existing_study`, disambiguating
+        by component or visibility as backend.resolve_study_object does."""
+        matches = [o for o in self.existing_study if o.get("name") == raw_name]
+        if component:
+            matches = [o for o in matches if o.get("component") == component]
+        if len(matches) <= 1:
+            return matches[0] if matches else None, None
+        vis = [o for o in matches if o.get("visible") is True]
+        if len(vis) == 1:
+            return vis[0], None
+        comps = ", ".join(dict.fromkeys(str(o.get("component") or "?") for o in matches))
+        return None, (f"multiple study objects are named {raw_name!r} (in {comps}); "
+                      "pass component to pick one")
+
+    def _rename(self, args: dict) -> dict:
+        raw_name, new_name = args.get("name"), args.get("new_name")
+        component = args.get("component")
+        owned = self._resolve_graph_owner(raw_name)
+        if owned is not None:
+            mod, canonical = owned
+            self._last_module = mod
+            call_args = {"name": canonical, "new_name": new_name}
+            r = _call(self.client, mod, "rename_object", call_args)
+            if r.get("ok") and r.get("records"):
+                bid = self._amend_block(mod)
+                nid = self.graph.append(bid, "rename_object", call_args, r["records"],
+                                        self.turn, module=mod)
+                self.events.append({
+                    "event": "graph_edit", "op": "rename", "node": nid, "param": None,
+                    "old": r.get("old_name") or raw_name, "new": r.get("new_name") or new_name})
+                r = {**r, "node": nid, "changed": True}
+            return r
+
+        entry, err = self._resolve_existing_study(raw_name, component=component)
+        if err:
+            return {"ok": False, "error": err}
+        if entry is not None:
+            comp = entry.get("component")
+            kind = entry.get("kind") or ""
+            mod = ("geom" if comp == "GEOM" else
+                   "shaper" if comp in ("SHAPER", "SHAPERSTUDY") else
+                   "smesh" if comp == "SMESH" and kind != "submesh" else None)
+            if mod is not None:
+                self._last_module = mod
+                call_args = {"name": raw_name, "new_name": new_name}
+                if mod == "smesh" and kind == "mesh_group" and entry.get("parent"):
+                    call_args["mesh"] = entry["parent"]
+                r = _call(self.client, mod, "rename_object", call_args)
+                if r.get("ok") and r.get("records"):
+                    bid = self._amend_block(mod)
+                    nid = self.graph.append(bid, "rename_object", call_args, r["records"],
+                                            self.turn, module=mod)
+                    entry["name"] = r.get("new_name") or new_name
+                    self.events.append({
+                        "event": "graph_edit", "op": "rename", "node": nid, "param": None,
+                        "old": r.get("old_name") or raw_name, "new": r.get("new_name") or new_name})
+                    r = {**r, "node": nid, "changed": True}
+                return r
+
+        r = self.client.rename(raw_name, new_name, component=component)
+        if r.get("ok"):
+            self.study_changed = True
+            if entry is not None:
+                entry["name"] = r.get("new_name") or new_name
+            self.events.append({
+                "event": "graph_edit", "op": "rename", "node": None, "param": None,
+                "old": r.get("old_name") or raw_name, "new": r.get("new_name") or new_name})
+            return {**r, "changed": True, "in_script": False,
+                    "note": "study object renamed in the live study only (not part of result.py)"}
+        return r
+
     def execute(self, client, name: str, args: dict) -> dict:
         self._last_module = self.module
         if name not in _LOOKS and self.tool_category.get(name) != "query":
@@ -254,6 +365,8 @@ class AmendSession:
             return self._reread(args)
         if name == "look_at_view":
             return self._look(args)
+        if name == "rename_object":
+            return self._rename(args)
         try:
             if name == "edit_arg":
                 node, param = args["node"], args["param"]
@@ -338,7 +451,7 @@ def _smesh_howto() -> str:
 
 
 _AMEND_KEYS = ("node", "edited", "rebuilt", "deleted", "note", "measurements", "turn",
-               "reading", "answer")
+               "reading", "answer", "old_name", "new_name")
 
 
 def _render(result: dict) -> str:
@@ -363,10 +476,27 @@ def render_transcript(history) -> str:
                      for e in turns)
 
 
+def display_names_of(graph) -> dict[str, str]:
+    """Latest display name per internal handle recorded in `graph`."""
+    names: dict[str, str] = {}
+    for nid in sorted(graph.nodes, key=_num):
+        node = graph.nodes[nid]
+        if node.tool == "rename_object":
+            new_name = node.tool_args.get("new_name")
+            if not new_name:
+                continue
+            target = next((r["recv"] for r in node.records if r.get("recv")), None)
+            target = target or node.tool_args.get("name")
+            if target:
+                names[target] = new_name
+    return names
+
+
 def _snapshot(client, graph) -> str | None:
     if client is None:
         return None
     from salome_agent.specialists.shaper import _upstream_line
+    dnames = display_names_of(graph)
     lines = []
     for b in graph.blocks:
         names = b.result_names or [p for n in graph.block_nodes(b.id) for p in n.published]
@@ -378,10 +508,11 @@ def _snapshot(client, graph) -> str | None:
         for n, d in (m.get("measurements") or {}).items():
             if not d or d.get("concealed"):
                 continue
+            label = f"{n} [named {dnames[n]!r}]" if n in dnames and dnames[n] != n else n
             if b.module == "geom":
-                lines.append(f"  {n} — bbox {d['bbox']}, size {d['size']}, centre {d['centre']}")
+                lines.append(f"  {label} — bbox {d['bbox']}, size {d['size']}, centre {d['centre']}")
             else:
-                lines.append(_upstream_line(n, d))
+                lines.append(_upstream_line(label, d))
     return "Current study, measured now:\n" + "\n".join(lines) if lines else None
 
 
@@ -418,6 +549,7 @@ def _spec(session: AmendSession) -> ModuleSpec:
             session.tool_module[n] = "smesh"
         defs["edit_arg"] = EDIT_ARG_DEF
         defs["delete_node"] = DELETE_NODE_DEF
+        defs["rename_object"] = RENAME_OBJECT_DEF
         if session.images:
             defs["reread_image"] = REREAD_IMAGE_DEF
         if session.view:
@@ -485,7 +617,7 @@ def run_amend(text: str, graph, llm, client, turn: int, policy: dict, *,
     if study_context:
         blocks.append(study_context)
     blocks.append(f"The user says: {text}")
-    tools = ["edit_arg", "delete_node"]
+    tools = ["edit_arg", "delete_node", "rename_object"]
     tools += ["reread_image"] if session.images else []
     tools += ["look_at_view"] if session.view else []
     stage_plan = {"module": "amend", "intent": text, "tools": tools}

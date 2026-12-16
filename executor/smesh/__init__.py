@@ -33,11 +33,13 @@ def call_tool(executor, name: str, args: dict, pin: list | None = None) -> dict:
 
 def check_results(executor, names: list) -> dict:
     from executor.smesh.compute import measure_mesh, mesh_status
+    from executor.smesh.state import resolve_mesh
     st = executor.__dict__.get("smesh_state")
     out = {}
     for name in names:
-        if st is None or name not in st.meshes:
+        mkey = resolve_mesh(executor, name) if st is not None else None
+        if st is None or mkey is None:
             out[name] = {"status": "skip"} if st and name in st.geo_groups else {"status": "missing"}
         else:
-            out[name] = mesh_status(measure_mesh(executor, name), st.meshes[name].dim)
+            out[name] = mesh_status(measure_mesh(executor, mkey), st.meshes[mkey].dim)
     return out

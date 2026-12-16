@@ -265,7 +265,7 @@ def _amend_node(state: dict, config: "RunnableConfig"):
                                  _amend_module(state, graph, existing=existing_study),
                                  llm=llm, images=images, readings=readings,
                                  view=getattr(client, "mode", None) == "gui",
-                                 fix_retries=retries)
+                                 fix_retries=retries, existing_study=existing_study)
     extra = {}
     if study_ctx:
         extra["study_context"] = study_ctx
