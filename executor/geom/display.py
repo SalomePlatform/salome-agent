@@ -117,6 +117,8 @@ def tool_rename_object(executor, args: dict):
     salome = (getattr(executor, "namespace", None) or {}).get("salome")
     study = getattr(salome, "myStudy", None) if salome is not None else None
     var = _resolve_owned_geom_var(executor, raw_name)
+    if new_name != var and new_name in executor.geom_bindings:
+        raise ValueError(f"{new_name!r} is already the handle of another GEOM shape")
 
     if var is not None:
         shape = executor.geom_bindings[var]

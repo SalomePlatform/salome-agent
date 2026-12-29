@@ -1102,3 +1102,40 @@ def test_forget_of_a_renamed_shaper_object_leaves_the_geom_object_of_that_name(b
     b.forget(["Body" if by_new_name else "ext_1"])
     assert study.FindObjectByName("Body", "GEOM")
     assert not study.FindObjectByName("Body", "SHAPERSTUDY")
+
+
+def test_geom_rename_refuses_the_handle_of_another_shape():
+    b, _, _, add_to_study = _make_geom_backend()
+    first = geom_call(b, "make_box", {"dx": 1, "dy": 1, "dz": 1})["records"][0]["out_vars"][0]
+    second = geom_call(b, "make_box", {"dx": 2, "dy": 2, "dz": 2})["records"][0]["out_vars"][0]
+    assert geom_call(b, "rename_object", {"name": second, "new_name": "Lid"})["ok"]
+    add_to_study(_FakeGeomShape("user"), "Mine")
+    for name in (first, "Mine"):
+        r = geom_call(b, "rename_object", {"name": name, "new_name": second})
+        assert not r["ok"] and "already" in r["error"]
+    # its own handle is free to take back
+    assert geom_call(b, "rename_object", {"name": "Lid", "new_name": second})["ok"]
+
+
+def test_smesh_rename_refuses_the_handle_of_another_mesh():
+    b, _, _, _ = _make_geom_backend()
+    smesh = SimpleNamespace(SetName=lambda obj, name: None)
+    st = SmeshState({"smesh": smesh, "mesh_1": _FakeMeshWrapper("mesh_1"),
+                     "mesh_2": _FakeMeshWrapper("mesh_2")})
+    st.meshes = {"mesh_1": MeshInfo(shape="a", owner="geom"),
+                 "mesh_2": MeshInfo(shape="b", owner="geom")}
+    b.__dict__["smesh_state"] = st
+    assert smesh_call(b, "rename_object", {"name": "mesh_2", "new_name": "Fine"})["ok"]
+    r = smesh_call(b, "rename_object", {"name": "mesh_1", "new_name": "mesh_2"})
+    assert not r["ok"] and "already" in r["error"]
+    assert smesh_call(b, "rename_object", {"name": "Fine", "new_name": "mesh_2"})["ok"]
+
+
+def test_shaper_rename_refuses_the_handle_of_another_object(monkeypatch):
+    b, *_ = _make_shaper_backend(monkeypatch, session_objs=[
+        (n, "solid", _FakeShaperFeat("Extrusion", n, [_FakeShaperResult(n)]))
+        for n in ("ext_1", "ext_2")])
+    assert shaper_rename(b, {"name": "ext_2", "new_name": "Lid"})["ok"]
+    with pytest.raises(ValueError, match="already"):
+        shaper_rename(b, {"name": "ext_1", "new_name": "ext_2"})
+    assert shaper_rename(b, {"name": "Lid", "new_name": "ext_2"})["ok"]

@@ -117,7 +117,7 @@ def _find_mesh_group(st, raw_name: str, mesh_hint: str | None):
 def _check_smesh_collision(executor, new_name: str, current_key: str) -> None:
     st = state(executor)
     for other, info in st.meshes.items():
-        if other != current_key and st.display_names.get(other, other) == new_name:
+        if other != current_key and new_name in (other, st.display_names.get(other, other)):
             raise ValueError(f"a mesh named {new_name!r} already exists")
     salome = (getattr(executor, "namespace", None) or {}).get("salome")
     study = getattr(salome, "myStudy", None) if salome is not None else None

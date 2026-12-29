@@ -223,7 +223,7 @@ def tool_rename_object(executor, args: dict):
 
     # Check collision against other live features/results in the SHAPER document.
     for other_var in (*st.sketches, *st.objects):
-        if other_var != var and display_name(st, other_var) == new_name:
+        if other_var != var and new_name in (other_var, display_name(st, other_var)):
             raise ValueError(f"an object named {new_name!r} already exists in SHAPER")
     doc = st.ns.get("shaper_doc")
     if doc is not None and hasattr(doc, "allFeatures"):
