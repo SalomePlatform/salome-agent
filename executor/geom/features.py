@@ -1,6 +1,6 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-from executor.geom.helpers import _check_shape, tool, _check_sub_ids, _next_name, _publish
+from executor.geom.helpers import _check_shape, get_shape, tool, _check_sub_ids, _next_name, _publish
 from executor.geom.results import _select_subshapes
 
 
@@ -115,7 +115,7 @@ def _fillet_advice(geompy, shape, ids) -> str:
       arg_types={"radius": float})
 def tool_fillet_edges(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     try:
         edge_ids = _edge_ids_for("fillet_edges", executor, args, shape)
     except ValueError as e:
@@ -145,7 +145,7 @@ def tool_fillet_edges(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeFillet",
-            "args": [{"kind": "ref", "value": args["shape"]},
+            "args": [shape_ref,
                      {"kind": "literal", "value": args["radius"]},
                      {"kind": "literal", "value": edge_type},
                      {"kind": "literal", "value": edge_ids}],
@@ -162,7 +162,7 @@ def tool_fillet_edges(executor, args: dict):
       arg_types={"d1": float, "d2": float})
 def tool_chamfer_edges(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     d1 = args["d1"]
     d2 = args.get("d2", d1)
     try:
@@ -185,7 +185,7 @@ def tool_chamfer_edges(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeChamferEdges",
-            "args": [{"kind": "ref", "value": args["shape"]},
+            "args": [shape_ref,
                      {"kind": "literal", "value": d1},
                      {"kind": "literal", "value": d2},
                      {"kind": "literal", "value": edge_ids}],

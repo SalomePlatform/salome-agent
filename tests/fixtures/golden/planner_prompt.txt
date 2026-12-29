@@ -126,6 +126,7 @@ GEOM tools available to a single GEOM stage:
   set_color -- Set the display colour of `shape` (r/g/b 0-255). Apply once, last, on the final shape.
   set_transparency -- Set display transparency of `shape` (0 opaque .. 1 invisible).
   set_display_mode -- Set display mode of `shape` (0=wireframe, 1=shading, 2=shading+edges).
+  rename_object -- Rename a GEOM shape (session-built or pre-existing) in the SALOME Object Browser. Session handles still work in later calls.
   check_shape -- Report whether `shape` is a valid geometry, with a diagnostic message.
   list_study_objects -- List the names of every object currently published in the study.
   measure -- Report bbox/size/centre (mm) of one or more published shapes by name. Use it to check where a shape landed and to see upstream shapes you did not build.
@@ -166,6 +167,7 @@ SHAPER tools available to a single SHAPER stage:
   basic_properties -- length, area, volume of a shape
   set_color -- colour of a shape
   set_transparency -- transparency of a shape
+  rename_object -- rename a shape, sketch or group in the SALOME Object Browser
   translate -- move a shape by dx, dy, dz
   rotate -- rotate a shape about an axis
   mirror -- mirror a shape across a plane, axis or point, optionally keeping the original

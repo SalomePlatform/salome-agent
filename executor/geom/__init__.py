@@ -37,7 +37,7 @@ from executor.geom.features import (  # noqa: F401
     tool_fillet_edges, tool_chamfer_edges,
 )
 from executor.geom.display import (  # noqa: F401
-    tool_set_color, tool_set_transparency, tool_set_display_mode,
+    tool_set_color, tool_set_transparency, tool_set_display_mode, tool_rename_object,
 )
 from executor.geom.queries import (  # noqa: F401
     tool_check_shape, tool_list_study_objects, tool_measure,

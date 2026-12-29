@@ -1,10 +1,18 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-from executor.smesh.setup import _on, _pos
-from executor.smesh.state import group_ref, mesh_of, record, run, state, tool
+from executor.smesh.setup import RESET_CODE, _on, _pos
+from executor.smesh.state import (
+    bind_records, group_ref, mesh_of, mesh_var, record, require_shape, run, state, tool)
 
 _MESH = {"mesh": {"type": "string"}}
 _ON = {"type": "array", "items": {"type": "string"}}
+
+
+_CLEAR_1D_SIZING = (
+    "for _h in list({m}.GetHypothesisList({gexpr})):\n"
+    "    if _h.GetName() in ('LocalLength', 'NumberOfSegments'):\n"
+    "        {m}.RemoveHypothesis(_h, {gexpr})"
+)
 
 
 def local_size_code(netgen, m, group, gexpr, size) -> str:
@@ -50,21 +58,28 @@ def viscous_code(algo_var, dim, args, face_exprs) -> str:
 def tool_local_size(executor, args: dict):
     m = args.get("mesh")
     info = mesh_of(executor, m)
+    require_shape(info, m)
     if info.setup is None:
         raise ValueError(f"{m} has no setup yet: call mesh_tetra, mesh_hexa, ... first")
+    v = mesh_var(info, m)
     size = _pos(args, "size")
+    need_ng = bool(info.netgen)
     lines, refs = [], []
     for g in _on(executor, args.get("on")):
-        lines.append(local_size_code(info.netgen, m, g, group_ref(executor, g)[0], size))
+        gexpr = group_ref(executor, g)[0]
+        if not info.netgen and (info.foreign or g in info.submeshes):
+            lines.append(_CLEAR_1D_SIZING.format(m=v, gexpr=gexpr))
+        lines.append(local_size_code(info.netgen, v, g, gexpr, size))
         if info.netgen:
             info.local_sizes[g] = size
         else:
-            info.submeshes[g] = f"{m}_a1_{g}"
-            info.algos[(1, g)] = f"{m}_a1_{g}"
+            info.submeshes[g] = f"{v}_a1_{g}"
+            info.algos[(1, g)] = f"{v}_a1_{g}"
         refs.append(g)
     code = "\n".join(lines)
     run(state(executor), code)
-    return {"ok": True, "records": [record("local_size", code, recv=m, refs=refs)], "mesh": m}
+    recs = bind_records(info, m, need_netgen=need_ng) + [record("local_size", code, recv=v, refs=refs)]
+    return {"ok": True, "records": recs, "mesh": m}
 
 
 @tool("edge_segments", category="local",
@@ -78,16 +93,22 @@ def tool_local_size(executor, args: dict):
 def tool_edge_segments(executor, args: dict):
     m = args.get("mesh")
     info = mesh_of(executor, m)
+    require_shape(info, m)
+    v = mesh_var(info, m)
     lines, refs = [], []
     for g in _on(executor, args.get("on")):
-        var = f"{m}_a1_{g}"
-        lines.append(edge_segments_code(var, m, group_ref(executor, g)[0], args))
+        gexpr = group_ref(executor, g)[0]
+        if info.foreign or g in info.submeshes:
+            lines.append(_CLEAR_1D_SIZING.format(m=v, gexpr=gexpr))
+        var = f"{v}_a1_{g}"
+        lines.append(edge_segments_code(var, v, gexpr, args))
         info.submeshes[g] = var
         info.algos[(1, g)] = var
         refs.append(g)
     code = "\n".join(lines)
     run(state(executor), code)
-    return {"ok": True, "records": [record("edge_segments", code, recv=m, refs=refs)], "mesh": m}
+    recs = bind_records(info, m) + [record("edge_segments", code, recv=v, refs=refs)]
+    return {"ok": True, "records": recs, "mesh": m}
 
 
 # NETGEN 1D-2D-3D takes no viscous layers: on a mesh_tetra mesh the 3D part is
@@ -115,24 +136,37 @@ _SPLIT_TETRA = ("{m}.RemoveHypothesis({m}_a3)\n"
 def tool_viscous_layers(executor, args: dict):
     m = args.get("mesh")
     info = mesh_of(executor, m)
+    require_shape(info, m)
     if info.dim not in (2, 3):
         raise ValueError(f"{m} has no setup yet: call mesh_tetra, mesh_surface, ... first")
+    v = mesh_var(info, m)
     groups = _on(executor, args.get("faces"))
     lines = []
-    if info.setup == "mesh_tetra" and (2, None) not in info.algos:
-        p = state(executor).ns[info.netgen]
-        lines.append(_SPLIT_TETRA.format(m=m, max=p.GetMaxSize(), min=p.GetMinSize(),
-                                         fineness=p.GetFineness(), growth=p.GetGrowthRate()))
-        info.algos[(2, None)] = f"{m}_a2"
-        info.netgen = f"{m}_netgen2"
+    if info.setup == "mesh_tetra" and (2, None) not in info.algos and info.netgen:
+        st = state(executor)
+        p = st.ns[info.netgen]
+        if info.foreign and f"{v}_a3" not in st.ns:
+            split = (RESET_CODE.format(m=v) + "\n"
+                     + "\n".join(_SPLIT_TETRA.splitlines()[1:]).format(
+                         m=v, max=p.GetMaxSize(), min=p.GetMinSize(),
+                         fineness=p.GetFineness(), growth=p.GetGrowthRate()))
+        else:
+            split = _SPLIT_TETRA.format(m=v, max=p.GetMaxSize(), min=p.GetMinSize(),
+                                        fineness=p.GetFineness(), growth=p.GetGrowthRate())
+        lines.append(split)
+        info.algos[(2, None)] = f"{v}_a2"
+        info.algos[(3, None)] = f"{v}_a3"
+        info.netgen = f"{v}_netgen2"
+        info.netgen_hyp_name = None
+        info.netgen_bound_emitted = True
     algo = info.algos.get((info.dim, None))
     if algo is None:
         raise ValueError(f"{m} has no dimension-{info.dim} algorithm to carry the layers")
     lines.append(viscous_code(algo, info.dim, args, [group_ref(executor, g)[0] for g in groups]))
     code = "\n".join(lines)
     run(state(executor), code)
-    return {"ok": True, "records": [record("viscous_layers", code, recv=m, refs=groups)],
-            "mesh": m}
+    recs = bind_records(info, m) + [record("viscous_layers", code, recv=v, refs=groups)]
+    return {"ok": True, "records": recs, "mesh": m}
 
 
 @tool("set_submesh_order", category="local",
@@ -142,12 +176,15 @@ def tool_viscous_layers(executor, args: dict):
 def tool_set_submesh_order(executor, args: dict):
     m = args.get("mesh")
     info = mesh_of(executor, m)
+    require_shape(info, m)
+    v = mesh_var(info, m)
     order = args.get("order") or []
     missing = [g for g in order if g not in info.submeshes]
     if len(order) < 2 or missing:
         raise ValueError(f"order needs two or more of {m}'s local setups: "
                          f"{', '.join(info.submeshes) or 'none yet'}")
     subs = ", ".join(f"{info.submeshes[g]}.GetSubMesh()" for g in order)
-    code = f"{m}.SetMeshOrder([[{subs}]])"
+    code = f"{v}.SetMeshOrder([[{subs}]])"
     run(state(executor), code)
-    return {"ok": True, "records": [record("set_submesh_order", code, recv=m)], "mesh": m}
+    recs = bind_records(info, m) + [record("set_submesh_order", code, recv=v)]
+    return {"ok": True, "records": recs, "mesh": m}

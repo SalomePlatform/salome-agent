@@ -7,7 +7,7 @@ another one is being edited makes SHAPER update it in an endless loop when
 result.py runs."""
 from executor.shaper.sketch import _reply, exec_records
 from executor.shaper.state import (
-    check_results, history_index, measure, record, registry, sketch_of, state, tool,
+    check_results, display_name, history_index, measure, record, registry, sketch_of, state, tool,
     transaction,
 )
 
@@ -65,8 +65,9 @@ def call(executor, name: str, args: dict, handler) -> dict:
 def _later(st, name: str) -> list:
     """Published features made after `name`, in history order."""
     order = history_index(st)
-    pos = order.get(name, -1)
-    return sorted((n for n in st.objects if order.get(n, -1) > pos), key=order.get)
+    pos = order.get(display_name(st, name), -1)
+    return sorted((n for n in st.objects if order.get(display_name(st, n), -1) > pos),
+                  key=lambda n: order.get(display_name(st, n), -1))
 
 
 def _health(executor, names: list) -> dict:

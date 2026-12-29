@@ -3,7 +3,7 @@
 import math
 
 from executor.geom.helpers import (
-    _check_shape,
+    _check_shape, get_shape,
     tool, _next_name, _publish, _resolve_axis, _resolve_plane, _resolve_point,
 )
 from executor.geom.results import _shape_info
@@ -15,7 +15,7 @@ from executor.geom.results import _shape_info
       arg_types={"dx": float, "dy": float, "dz": float})
 def tool_translate(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     result = geompy.MakeTranslation(shape, args["dx"], args["dy"], args["dz"])
     is_valid, msg = _check_shape(geompy, result)
     if not is_valid:
@@ -26,7 +26,7 @@ def tool_translate(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeTranslation",
-            "args": [{"kind": "ref", "value": args["shape"]},
+            "args": [shape_ref,
                      {"kind": "literal", "value": args["dx"]},
                      {"kind": "literal", "value": args["dy"]},
                      {"kind": "literal", "value": args["dz"]}],
@@ -43,7 +43,7 @@ def tool_translate(executor, args: dict):
       arg_types={"angle_deg": float})
 def tool_rotate(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     records = []
     axis = _resolve_axis(executor, args["axis"], records)
     angle_rad = math.radians(args["angle_deg"])
@@ -55,7 +55,7 @@ def tool_rotate(executor, args: dict):
     _publish(executor, result, name)
     records.append({
         "fn": "MakeRotation",
-        "args": [{"kind": "ref", "value": args["shape"]},
+        "args": [shape_ref,
                  {"kind": "ref", "value": axis},
                  {"kind": "literal", "value": angle_rad}],
         "out_vars": [name],
@@ -74,7 +74,7 @@ def tool_rotate(executor, args: dict):
       arg_types={})
 def tool_mirror(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     by = args.get("by", "plane")
     records = []
 
@@ -101,7 +101,7 @@ def tool_mirror(executor, args: dict):
     _publish(executor, result, name)
     records.append({
         "fn": fn,
-        "args": [{"kind": "ref", "value": args["shape"]},
+        "args": [shape_ref,
                  {"kind": "ref", "value": entity_ref}],
         "out_vars": [name],
         "publish": [name],
@@ -119,20 +119,20 @@ def tool_mirror(executor, args: dict):
       arg_types={"factor": float, "factor_x": float, "factor_y": float, "factor_z": float})
 def tool_scale(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     center = _resolve_point(executor, args.get("center", "O"), [])
     center_obj = executor.geom_bindings[center]
 
     if "factor" in args:
         result = geompy.MakeScaleTransform(shape, center_obj, args["factor"])
         fn = "MakeScaleTransform"
-        args_list = [{"kind": "ref", "value": args["shape"]},
+        args_list = [shape_ref,
                      {"kind": "ref", "value": center},
                      {"kind": "literal", "value": args["factor"]}]
     else:
         result = geompy.MakeScaleAlongAxes(shape, center_obj, args["factor_x"], args["factor_y"], args["factor_z"])
         fn = "MakeScaleAlongAxes"
-        args_list = [{"kind": "ref", "value": args["shape"]},
+        args_list = [shape_ref,
                      {"kind": "ref", "value": center},
                      {"kind": "literal", "value": args["factor_x"]},
                      {"kind": "literal", "value": args["factor_y"]},
@@ -161,7 +161,7 @@ def tool_scale(executor, args: dict):
       arg_types={"step": float, "count": int, "step2": float, "count2": int})
 def tool_multi_translate(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     records = []
     vector = _resolve_axis(executor, args["vector"], records)
     vector_obj = executor.geom_bindings[vector]
@@ -173,7 +173,7 @@ def tool_multi_translate(executor, args: dict):
             shape, vector_obj, args["step"], args["count"], vector2_obj, args["step2"], args["count2"]
         )
         fn = "MakeMultiTranslation2D"
-        args_list = [{"kind": "ref", "value": args["shape"]},
+        args_list = [shape_ref,
                      {"kind": "ref", "value": vector},
                      {"kind": "literal", "value": args["step"]},
                      {"kind": "literal", "value": args["count"]},
@@ -183,7 +183,7 @@ def tool_multi_translate(executor, args: dict):
     else:
         result = geompy.MakeMultiTranslation1D(shape, vector_obj, args["step"], args["count"])
         fn = "MakeMultiTranslation1D"
-        args_list = [{"kind": "ref", "value": args["shape"]},
+        args_list = [shape_ref,
                      {"kind": "ref", "value": vector},
                      {"kind": "literal", "value": args["step"]},
                      {"kind": "literal", "value": args["count"]}]
@@ -212,7 +212,7 @@ def tool_multi_translate(executor, args: dict):
       arg_types={"count": int, "angle_deg": float})
 def tool_multi_rotate(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     records = []
     axis = _resolve_axis(executor, args["axis"], records)
     axis_obj = executor.geom_bindings[axis]
@@ -221,14 +221,14 @@ def tool_multi_rotate(executor, args: dict):
         angle_rad = math.radians(args["angle_deg"])
         result = geompy.MultiRotate1DByStep(shape, axis_obj, angle_rad, args["count"])
         fn = "MultiRotate1DByStep"
-        args_list = [{"kind": "ref", "value": args["shape"]},
+        args_list = [shape_ref,
                      {"kind": "ref", "value": axis},
                      {"kind": "literal", "value": angle_rad},
                      {"kind": "literal", "value": args["count"]}]
     else:
         result = geompy.MultiRotate1DNbTimes(shape, axis_obj, args["count"])
         fn = "MultiRotate1DNbTimes"
-        args_list = [{"kind": "ref", "value": args["shape"]},
+        args_list = [shape_ref,
                      {"kind": "ref", "value": axis},
                      {"kind": "literal", "value": args["count"]}]
 
@@ -256,7 +256,7 @@ def tool_multi_rotate(executor, args: dict):
       arg_types={"offset": float})
 def tool_offset_shape(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     result = geompy.MakeOffset(shape, args["offset"])
     is_valid, msg = _check_shape(geompy, result)
     if not is_valid:
@@ -267,7 +267,7 @@ def tool_offset_shape(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeOffset",
-            "args": [{"kind": "ref", "value": args["shape"]},
+            "args": [shape_ref,
                      {"kind": "literal", "value": args["offset"]}],
             "out_vars": [name],
             "publish": [name],
@@ -285,7 +285,7 @@ def tool_position(executor, args: dict):
     target frame (origin + X/Y axis directions). Copy semantics -- the
     source is untouched. Start LCS is the global frame (None)."""
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, shape_ref = get_shape(executor, args["shape"])
     origin = [float(v) for v in args.get("origin", [0.0, 0.0, 0.0])]
     x_dir = [float(v) for v in args.get("x_dir", [1.0, 0.0, 0.0])]
     y_dir = [float(v) for v in args.get("y_dir", [0.0, 1.0, 0.0])]
@@ -305,7 +305,7 @@ def tool_position(executor, args: dict):
              "args": [{"kind": "literal", "value": v} for v in (*origin, *x_dir, *y_dir)],
              "out_vars": [marker_name], "publish": [marker_name]},
             {"fn": "MakePosition",
-             "args": [{"kind": "ref", "value": args["shape"]},
+             "args": [shape_ref,
                       {"kind": "literal", "value": None},
                       {"kind": "ref", "value": marker_name}],
              "out_vars": [name], "publish": [name]},
@@ -331,11 +331,13 @@ def tool_align(executor, args: dict):
     `to`'s. The model states the spatial relationship; the tool reads both
     bounding boxes and computes the move. Emits a plain MakeTranslation."""
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings.get(args["shape"])
-    target = executor.geom_bindings.get(args["to"])
-    if shape is None:
+    try:
+        shape, shape_ref = get_shape(executor, args["shape"])
+    except KeyError:
         return {"ok": False, "error": f"align: unknown shape {args['shape']!r}"}
-    if target is None:
+    try:
+        target, _ = get_shape(executor, args["to"])
+    except KeyError:
         return {"ok": False, "error": f"align: unknown shape {args['to']!r}"}
     s_info = _shape_info(geompy, shape)
     t_info = _shape_info(geompy, target)
@@ -364,7 +366,7 @@ def tool_align(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "MakeTranslation",
-            "args": [{"kind": "ref", "value": args["shape"]},
+            "args": [shape_ref,
                      {"kind": "literal", "value": delta["x"]},
                      {"kind": "literal", "value": delta["y"]},
                      {"kind": "literal", "value": delta["z"]}],

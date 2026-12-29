@@ -601,8 +601,10 @@ class ToolSpecialist:
                         continue
                     conflict = _conflict_text(args["request_conflict"])
                 if term is spec.terminator and spec.checks_results:
+                    rename_only = bool(calls) and all(c["tool"] == "rename_object" for c in calls)
                     refusal, warnings = _check_results(client, args, spec.name,
-                                                       conflict is not None)
+                                                       conflict is not None,
+                                                       rename_only=rename_only)
                     if refusal:
                         log.info("  %s: finish refused, a result does not hold up",
                                  spec.terminator.name)
@@ -694,7 +696,8 @@ def _conflict_text(conflict: dict) -> str:
 
 
 def _check_results(client, args: dict, module: str,
-                   conflict_ok: bool = False) -> tuple[str | None, list[str]]:
+                   conflict_ok: bool = False,
+                   rename_only: bool = False) -> tuple[str | None, list[str]]:
     """(refusal, warnings). A result that only misses a quality check is
     accepted when finish_stage carries a valid request_conflict; the measured
     miss then becomes a warning for the user."""
@@ -714,6 +717,9 @@ def _check_results(client, args: dict, module: str,
         log.warning("  result check failed, finish accepted: %s", r.get("error"))
         return None, []
     results = r.get("results") or {}
+    if rename_only:
+        results = {k: ({"status": "ok"} if v.get("status") == "not_meshed" else v)
+                   for k, v in results.items()}
     misses = [f"{name}: {res.get('detail', '')}" for name, res in results.items()
               if res.get("status") == "misses_check"]
     refusal = _result_check_refusal(results)

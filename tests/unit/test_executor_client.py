@@ -308,6 +308,7 @@ def test_each_command_waits_as_long_as_the_server_may_take(monkeypatch):
         "introspect": limits.TOOL_TIMEOUT + m,
         "display": limits.MAIN_THREAD_TIMEOUT + m,
         "hide": limits.MAIN_THREAD_TIMEOUT + m,
+        "rename": limits.MAIN_THREAD_TIMEOUT + limits.REFRESH_TIMEOUT + m,
         "run": 300 + limits.REFRESH_TIMEOUT + m,
         "list_study": ec.READ_TIMEOUT,
     }
@@ -318,6 +319,7 @@ def test_each_command_waits_as_long_as_the_server_may_take(monkeypatch):
     c.introspect(["model"])
     c.display(["a"])
     c.hide(["a"])
+    c.rename("a", "b")
     c.run("pass", 300)
     c.list_study()
     assert dict(c._sock.seen) == expected

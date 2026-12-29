@@ -180,7 +180,7 @@ class Conversation:
         self.turn_idx += 1
         if outcome.get("question"):
             return TurnResult("needs_input", outcome["question"], final)
-        return TurnResult("ok", outcome.get("summary") or "done", final)
+        return TurnResult("ok", outcome.get("summary") or _built(final) or "done", final)
 
     def _rollback(self, after, before, message, final) -> TurnResult:
         stray = _stage_vars(final, before, after)

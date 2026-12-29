@@ -9,6 +9,9 @@ def _fmt_arg(arg: dict) -> str:
     if kind == "list":
         return "[" + ", ".join(_fmt_arg(a) for a in arg["value"]) + "]"
     if kind == "study":
+        comp = arg.get("component")
+        if comp:
+            return f'find_object("{arg["value"]}", "{comp}")'
         return f'find_object("{arg["value"]}")'
     if kind == "expr":
         return arg["value"]
@@ -30,6 +33,11 @@ def _refs_in(arg: dict) -> set[str]:
 
 def _reachable(call_log: list[dict], result_names: list[str]) -> set[str]:
     wanted = set(result_names)
+    for call in call_log:
+        if call.get("keep"):
+            wanted |= set(call.get("out_vars") or ())
+            if call.get("recv"):
+                wanted.add(call["recv"])
     changed = True
     while changed:
         changed = False
@@ -66,6 +74,8 @@ def _reachable_with_display(call_log: list[dict], reachable: set[str]) -> set[tu
         elif call.get("recv") in reachable:
             # Display record: no out_vars but recv is reachable
             reachable_calls.add((i, True))
+        elif call.get("keep"):
+            reachable_calls.add((i, False))
     return reachable_calls
 
 
@@ -90,20 +100,29 @@ def roots_for(call_log: list[dict], result_names: list[str]) -> list[str]:
 
 
 _ADD_TO_STUDY = "geompy.addToStudy({var}, {name!r})"
+_ONCE_BINDS = frozenset({"AttachMesh", "AttachNetgen", "AttachPart"})
 
 
 def generate(call_log: list[dict], result_names: list[str],
              call_prefix: str = "geompy.", keep: set | None = None,
-             publish_line: str = _ADD_TO_STUDY) -> str:
+             publish_line: str = _ADD_TO_STUDY,
+             emitted_binds: set | None = None) -> str:
     if keep is None:
         reachable = _reachable(call_log, roots_for(call_log, result_names))
     else:
         reachable = keep
     reachable_calls = _reachable_with_display(call_log, reachable)
+    if emitted_binds is None:
+        emitted_binds = set()
     lines = []
     for i, call in enumerate(call_log):
         if (i, False) not in reachable_calls and (i, True) not in reachable_calls:
             continue
+        if call.get("fn") in _ONCE_BINDS:
+            key = (call["fn"], call.get("code"))
+            if key in emitted_binds:
+                continue
+            emitted_binds.add(key)
 
         emit = call.get("emit", "geompy_call")
         args_src = ", ".join(_fmt_arg(a) for a in call["args"])

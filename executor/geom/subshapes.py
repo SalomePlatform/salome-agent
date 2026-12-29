@@ -1,6 +1,6 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-from executor.geom.helpers import tool, _next_name, _publish
+from executor.geom.helpers import get_shape, tool, _next_name, _publish
 from executor.geom.results import _centre, _select_subshapes
 
 
@@ -11,7 +11,7 @@ from executor.geom.results import _centre, _select_subshapes
 def tool_explode(executor, args: dict):
     geompy = executor.namespace["geompy"]
     shape_name = args["shape"]
-    shape = executor.geom_bindings[shape_name]
+    shape, shape_ref = get_shape(executor, shape_name)
     sub_type = args["sub_type"]
     type_code = int(geompy.ShapeType[sub_type.upper()])
     subs = geompy.SubShapeAllSortedCentres(shape, type_code)
@@ -24,7 +24,7 @@ def tool_explode(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "SubShapeAllSortedCentres",
-            "args": [{"kind": "ref", "value": shape_name},
+            "args": [shape_ref,
                      {"kind": "literal", "value": type_code}],
             "out_vars": names,
             "publish": names,
@@ -42,7 +42,7 @@ def tool_explode(executor, args: dict):
 def tool_get_subshape(executor, args: dict):
     geompy = executor.namespace["geompy"]
     shape_name = args["shape"]
-    shape = executor.geom_bindings[shape_name]
+    shape, shape_ref = get_shape(executor, shape_name)
     ids = [int(i) for i in args["ids"]]
     sub = geompy.GetSubShape(shape, ids)
     name = _next_name(executor, "sub")
@@ -51,7 +51,7 @@ def tool_get_subshape(executor, args: dict):
         "ok": True,
         "records": [{
             "fn": "GetSubShape",
-            "args": [{"kind": "ref", "value": shape_name},
+            "args": [shape_ref,
                      {"kind": "literal", "value": ids}],
             "out_vars": [name],
             "publish": [name],
@@ -66,7 +66,7 @@ def tool_get_subshape(executor, args: dict):
       arg_types={})
 def tool_get_subshapes(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, _ = get_shape(executor, args["shape"])
     type_code = int(geompy.ShapeType[args["sub_type"].upper()])
     try:
         selected = _select_subshapes(geompy, shape, type_code, args["where"])
@@ -87,8 +87,8 @@ def tool_get_subshapes(executor, args: dict):
       arg_types={})
 def tool_min_distance(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    s1 = executor.geom_bindings[args["shape1"]]
-    s2 = executor.geom_bindings[args["shape2"]]
+    s1, _ = get_shape(executor, args["shape1"])
+    s2, _ = get_shape(executor, args["shape2"])
     d = geompy.MinDistance(s1, s2)
     if isinstance(d, (tuple, list)):
         d = d[0]
@@ -101,7 +101,7 @@ def tool_min_distance(executor, args: dict):
       arg_types={})
 def tool_basic_properties(executor, args: dict):
     geompy = executor.namespace["geompy"]
-    shape = executor.geom_bindings[args["shape"]]
+    shape, _ = get_shape(executor, args["shape"])
     length, area, volume = geompy.BasicProperties(shape)
     return {"ok": True, "records": [], "sanity": {"ok": True},
             "properties": {"length": round(length, 4), "area": round(area, 4),

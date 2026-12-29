@@ -1,6 +1,7 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
-from executor.smesh.state import evaluate, group_ref, mesh_of, record, run, state, tool
+from executor.smesh.state import (
+    bind_records, evaluate, group_ref, mesh_of, mesh_var, record, require_shape, run, state, tool)
 
 ELEMENT_TYPES = {"vertex": "NODE", "edge": "EDGE", "face": "FACE", "solid": "VOLUME"}
 _CHOICES = {"node": "NODE", "edge": "EDGE", "face": "FACE", "volume": "VOLUME"}
@@ -31,13 +32,20 @@ def _add(executor, m, group, element_type) -> tuple:
     """The code, variable and replaced element type (None when new) of a mesh group."""
     st = state(executor)
     info = mesh_of(executor, m)
+    require_shape(info, m)
+    v = mesh_var(info, m)
     gexpr, g = group_ref(executor, group)
-    var = f"{m}_{group}"
+    var = f"{v}_{group}"
     element = element_for(_sub_type(st, gexpr, g), element_type)
     old = info.groups.get(group)
-    code = group_code(var, m, gexpr, group, element)
+    code = group_code(var, v, gexpr, group, element)
     if old is not None:
-        code = f"{m}.RemoveGroup({var})\n" + code
+        if var in st.ns:
+            code = f"{v}.RemoveGroup({var})\n" + code
+        else:
+            code = (f"for _g in list({v}.GetGroups()):\n"
+                    f"    if _g.GetName() == {group!r}:\n"
+                    f"        {v}.RemoveGroup(_g)\n") + code
     run(st, code)
     info.groups[group] = element
     return code, var, old
@@ -54,10 +62,12 @@ def _add(executor, m, group, element_type) -> tuple:
           "required": ["mesh", "group"]})
 def tool_group_on_geometry(executor, args: dict):
     m, group = args.get("mesh"), args.get("group")
+    info = mesh_of(executor, m)
+    v = mesh_var(info, m)
     code, var, old = _add(executor, m, group, args.get("element_type"))
     size = state(executor).ns[var].Size()
-    out = {"ok": True, "records": [record("GroupOnGeom", code, recv=m, refs=[group])],
-           "mesh": m, "group": group, "size": size}
+    recs = bind_records(info, m) + [record("GroupOnGeom", code, recv=v, refs=[group])]
+    out = {"ok": True, "records": recs, "mesh": m, "group": group, "size": size}
     if old is not None:
         out["note"] = f"replaced the earlier {old.lower()} group {group}"
     return out
@@ -70,6 +80,8 @@ def tool_group_on_geometry(executor, args: dict):
 def tool_groups_from_geometry(executor, args: dict):
     m = args.get("mesh")
     info = mesh_of(executor, m)
+    require_shape(info, m)
+    v = mesh_var(info, m)
     st = state(executor)
     sh = executor.__dict__.get("shaper_state")
     for name, shape in (getattr(sh, "groups", {}) if sh else {}).items():
@@ -80,5 +92,5 @@ def tool_groups_from_geometry(executor, args: dict):
     if not names:
         raise ValueError(f"{info.shape} has no named groups without a mesh group yet")
     lines = [_add(executor, m, n, None)[0] for n in names]
-    return {"ok": True, "records": [record("GroupOnGeom", "\n".join(lines), recv=m, refs=names)],
-            "mesh": m, "groups": names}
+    recs = bind_records(info, m) + [record("GroupOnGeom", "\n".join(lines), recv=v, refs=names)]
+    return {"ok": True, "records": recs, "mesh": m, "groups": names}

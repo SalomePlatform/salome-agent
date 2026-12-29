@@ -84,6 +84,36 @@ def _wrap(ent):
     return getattr(SketchAPI, "SketchAPI_" + f.getKind()[len("Sketch"):])(f)
 '''
 
+RENAME_IN_PART_HELPER = '''def _rename_in_part(doc, old_name, new_name):
+    model.do()
+    for _f in doc.allFeatures():
+        _rs = list(_f.results())
+        if _f.data().name() == old_name and len(_rs) <= 1:
+            _f.data().setName(new_name)
+            if _rs:
+                _rs[0].data().setName(new_name)
+            return
+        for _r in _rs:
+            if _r.data().name() == old_name:
+                _r.data().setName(new_name)
+                if len(_rs) == 1 and _f.data().name() == old_name:
+                    _f.data().setName(new_name)
+                return
+    raise LookupError(f"no SHAPER object named {old_name!r} in attached part")
+'''
+
+ATTACH_PART_HELPER = '''def _attach_part(name):
+    import ModelAPI
+    for _f in model.moduleDocument().allFeatures():
+        if _f.getKind() == "Part":
+            _rp = ModelAPI.modelAPI_ResultPart(_f.firstResult())
+            if _rp.data().name() == name:
+                if not _rp.isActivated():
+                    _rp.activate()
+                return _rp.partDoc()
+    raise LookupError(f"no existing SHAPER part named {name!r}")
+''' + "\n" + RENAME_IN_PART_HELPER
+
 PREAMBLE = ('from salome.shaper import model\n'
             'import SketchAPI\n'
             'from SketchAPI import SketchAPI_Point\n'
@@ -126,16 +156,54 @@ class Sketch:
         self.baseline: dict | None = None
 
 
+class _ForeignFeature:
+    """Read-only proxy for a pre-existing SHAPER feature/result in an attached Part."""
+
+    def __init__(self, feat, res=None):
+        self._feat = feat
+        self._res = res
+
+    def feature(self):
+        return self._feat
+
+
 class ShaperState:
-    def __init__(self, ns):
+    def __init__(self, ns, *, created_part=None):
         self.ns = ns
         self.sketches: dict[str, Sketch] = {}
         # published feature name -> kind ("face", "solid", ...)
         self.objects: dict[str, str] = {}
         # group name -> the shape its sub-shapes belong to (make_group)
         self.groups: dict[str, str] = {}
+        # owned handle -> current Object Browser / SHAPER display name (when renamed)
+        self.display_names: dict[str, str] = {}
+        # pre-existing SHAPER results attached from an existing Part (never forgotten)
+        self.foreign: set[str] = set()
+        # name of the attached existing Part (None when using a new Part)
+        self.attached_part: str | None = None
+        self._created_part = created_part
         # the sketch being edited (executor/shaper/editing.py), or None
         self.editing: str | None = None
+
+    def owned_objects(self) -> set[str]:
+        return set(self.objects) - self.foreign
+
+
+def resolve_name(st: ShaperState, name: str) -> str | None:
+    """Resolve a SHAPER handle or current display name to its internal handle."""
+    if not isinstance(name, str):
+        return None
+    if name in st.objects or name in st.sketches:
+        return name
+    for var, disp in st.display_names.items():
+        if disp == name and (var in st.objects or var in st.sketches):
+            return var
+    return None
+
+
+def display_name(st: ShaperState, var: str) -> str:
+    """Current SHAPER / Object Browser name of a handle."""
+    return st.display_names.get(var, var)
 
 
 def model():
@@ -164,10 +232,182 @@ def state(executor) -> ShaperState:
         _USED = True
         ns = {"model": model(), "SketchAPI": SketchAPI, "SketchAPI_Point": SketchAPI_Point}
         with transaction() as m:
-            ns["shaper_doc"] = m.addPart(m.moduleDocument()).document()
+            part = m.addPart(m.moduleDocument())
+            ns["shaper_doc"] = part.document()
         exec(NAME_HELPER, ns)
-        st = executor.__dict__["shaper_state"] = ShaperState(ns)
+        exec(RENAME_IN_PART_HELPER, ns)
+        st = executor.__dict__["shaper_state"] = ShaperState(ns, created_part=part.feature())
     return st
+
+
+def _feature_kind(feat, res) -> str:
+    kind = feat.getKind()
+    if kind == "Point":
+        return "point"
+    if kind == "Axis":
+        return "axis"
+    if kind == "Plane":
+        return "plane"
+    if kind == "Group":
+        return "group"
+    if res is not None and res.shape() is not None:
+        return res.shape().shapeTypeStr().lower()
+    return "shape"
+
+
+def _index_part_features(st: ShaperState, pdoc) -> None:
+    for feat in pdoc.allFeatures():
+        if feat.getKind() == "Sketch":
+            continue
+        for res in feat.results():
+            if res.shape() is None:
+                continue
+            rname = res.data().name()
+            if rname and rname not in st.objects:
+                st.objects[rname] = _feature_kind(feat, res)
+                st.ns[rname] = _ForeignFeature(feat, res)
+                st.foreign.add(rname)
+
+
+def _find_part_with_object(name: str):
+    """Search existing SHAPER Parts in moduleDocument for a result named `name`."""
+    import ModelAPI
+    m = model()
+    part_set = m.moduleDocument()
+    for pf in part_set.allFeatures():
+        if pf.getKind() != "Part":
+            continue
+        first = pf.firstResult()
+        if first is None:
+            continue
+        rp = ModelAPI.modelAPI_ResultPart(first)
+        if not rp.isActivated():
+            with transaction():
+                rp.activate()
+        pdoc = rp.partDoc()
+        if pdoc is None:
+            continue
+        for feat in pdoc.allFeatures():
+            if feat.getKind() == "Sketch":
+                continue
+            for res in feat.results():
+                if res.shape() is not None and res.data().name() == name:
+                    return rp.data().name(), pdoc, pf
+    return None
+
+
+def _foreign_alive(st: ShaperState, name: str) -> bool:
+    if name not in st.foreign:
+        return True
+    obj = st.ns.get(name)
+    if not isinstance(obj, _ForeignFeature):
+        return False
+    feat = obj._feat
+    if not hasattr(feat, "data"):
+        return True
+    try:
+        data = feat.data()
+        if data is None:
+            return False
+        if hasattr(data, "isValid") and not data.isValid():
+            return False
+    except Exception:
+        return False
+    return True
+
+
+def evict_stale(executor) -> None:
+    """Drop cached SHAPER state when its Part document was closed or its
+    cached foreign features became invalid (e.g. after File -> New study)."""
+    st = executor.__dict__.get("shaper_state")
+    if st is None:
+        return
+    doc = st.ns.get("shaper_doc")
+    if doc is not None and hasattr(doc, "isOpened"):
+        try:
+            opened = bool(doc.isOpened())
+        except Exception:
+            opened = False
+        if not opened:
+            executor.__dict__.pop("shaper_state", None)
+            study_names = getattr(executor, "study_names", None)
+            if isinstance(study_names, dict):
+                for k in list(st.display_names):
+                    study_names.pop(k, None)
+            return
+    if any(not _foreign_alive(st, fname) for fname in list(st.foreign)):
+        for fname in list(st.foreign):
+            st.objects.pop(fname, None)
+            st.ns.pop(fname, None)
+            st.display_names.pop(fname, None)
+        st.foreign.clear()
+        st.attached_part = None
+
+
+def ensure_object(executor, name) -> bool:
+    """Ensure `name` is in shaper state, attaching to an existing SHAPER Part
+    if `name` is a pre-existing result in the open study."""
+    if not isinstance(name, str) or not name:
+        return False
+    try:
+        st = state(executor)
+    except ImportError:
+        return False
+    if name in st.objects and not _foreign_alive(st, name):
+        for fname in list(st.foreign):
+            st.objects.pop(fname, None)
+            st.ns.pop(fname, None)
+        st.foreign.clear()
+        st.attached_part = None
+    if name in st.objects or name in st.sketches:
+        return True
+    try:
+        found = _find_part_with_object(name)
+    except Exception:
+        return False
+    if found is None:
+        return False
+    part_name, pdoc, part_feat = found
+    if st.attached_part is None:
+        if st.owned_objects() or st.sketches:
+            raise ValueError(
+                f"{name!r} belongs to existing SHAPER part {part_name!r}, while this "
+                "session already built features in a new part — inspect or target "
+                f"{name!r} first before creating new shapes")
+        old_part = st._created_part
+        st._created_part = None
+        if old_part is not None and old_part != part_feat:
+            with transaction() as m:
+                try:
+                    m.moduleDocument().removeFeature(old_part)
+                except Exception:
+                    pass
+            try:
+                import ModelAPI
+                sess = ModelAPI.ModelAPI_Session.get()
+                if hasattr(sess, "setActiveDocument"):
+                    sess.setActiveDocument(pdoc)
+            except Exception:
+                pass
+        st.ns["shaper_doc"] = pdoc
+        st.attached_part = part_name
+    elif st.attached_part != part_name:
+        raise ValueError(
+            f"{name!r} belongs to SHAPER part {part_name!r}, but this session is "
+            f"already editing part {st.attached_part!r}")
+    _index_part_features(st, pdoc)
+    return name in st.objects
+
+
+def attach_part_records(st: ShaperState) -> list[dict]:
+    """Return a result.py binding record when editing an existing Part.
+    Emitted on every mutating call so edit_arg / delete_node never drops it;
+    codegen deduplicates it across the script."""
+    if st.attached_part is None:
+        return []
+    rec = record("AttachPart", f"shaper_doc = _attach_part({st.attached_part!r})")
+    rec["keep"] = True
+    return [rec]
 
 
 def reset(executor) -> None:
@@ -230,10 +470,13 @@ def show(executor, names: list, shown: bool) -> list:
         return []
     feats, done = [], []
     for name in names:
-        if name in st.sketches:
-            feats.append(st.sketches[name].api.feature())
-        elif name in st.objects:
-            feats.append(st.ns[name].feature())
+        var = resolve_name(st, name)
+        if var is None or var in st.foreign:
+            continue
+        if var in st.sketches:
+            feats.append(st.sketches[var].api.feature())
+        elif var in st.objects:
+            feats.append(st.ns[var].feature())
         else:
             continue
         done.append(name)
@@ -248,40 +491,88 @@ def show(executor, names: list, shown: bool) -> list:
 
 def forget(executor, names: list) -> list:
     """Remove published shaper objects (sketches, features) and their study
-    entries; names this module did not build are ignored."""
+    entries; names this module did not build (and foreign objects) are ignored."""
     st = executor.__dict__.get("shaper_state")
     if st is None:
         return []
     gone = []
+    study_targets = []
+    study_names = getattr(executor, "study_names", None)
     with transaction():
         for name in names:
-            if name in st.sketches:
-                if st.editing == name:
+            var = resolve_name(st, name)
+            if var is None or var in st.foreign:
+                continue
+            if var in st.sketches:
+                if st.editing == var:
                     st.editing = None
-                helpers = _helpers(st, name)
-                feats = [st.sketches.pop(name).api.feature()]
-                plane = st.ns.get(f"{name}_plane")
+                helpers = _helpers(st, var)
+                feats = [st.sketches.pop(var).api.feature()]
+                plane = st.ns.get(f"{var}_plane")
                 if plane is not None:
                     feats.append(plane.feature())
-                for var in helpers:
-                    st.ns.pop(var)
-            elif name in st.objects:
-                helpers = _helpers(st, name)
-                st.objects.pop(name)
-                st.groups.pop(name, None)
-                feats = [st.ns[name].feature()]
-                for var in helpers:
-                    feats.append(st.ns.pop(var).feature())   # make_face's region helper
+                for hvar in helpers:
+                    st.ns.pop(hvar)
+            elif var in st.objects:
+                helpers = _helpers(st, var)
+                st.objects.pop(var)
+                st.groups.pop(var, None)
+                feats = [st.ns[var].feature()]
+                for hvar in helpers:
+                    feats.append(st.ns.pop(hvar).feature())   # make_face's region helper
             else:
                 continue
+            disp = st.display_names.pop(var, None)
+            if isinstance(study_names, dict):
+                study_names.pop(var, None)
+            study_targets.append(var)
+            if disp and disp != var:
+                study_targets.append(disp)
+            for feat in feats:
+                try:
+                    for res in feat.results():
+                        rname = res.data().name()
+                        if rname:
+                            study_targets.append(rname)
+                except Exception:
+                    pass
             _hide(feats)
             for feat in feats:
                 st.ns["shaper_doc"].removeFeature(feat)
-            st.ns.pop(name, None)
+            st.ns.pop(var, None)
             gone.append(name)
-    if gone:
-        _remove_study_objects(executor, gone)
+    if study_targets:
+        _remove_study_objects(executor, list(dict.fromkeys(study_targets)))
     return gone
+
+
+def sync_rename(executor, old_name: str, new_name: str) -> bool:
+    """Best-effort sync when a SHAPERSTUDY SObject was renamed directly via cmd='rename'."""
+    st = executor.__dict__.get("shaper_state")
+    if st is None:
+        return False
+    var = resolve_name(st, old_name)
+    if var is not None:
+        if var in st.foreign:
+            doc = st.ns.get("shaper_doc")
+            if doc is not None:
+                with transaction():
+                    st.ns["_rename_in_part"](doc, var, new_name)
+                st.objects[new_name] = st.objects.pop(var)
+                st.ns[new_name] = st.ns.pop(var)
+                st.foreign.discard(var)
+                st.foreign.add(new_name)
+                return True
+        else:
+            obj = st.sketches[var].api if var in st.sketches else st.ns.get(var)
+            if obj is not None:
+                with transaction():
+                    st.ns["_name"](obj, new_name)
+                st.display_names[var] = new_name
+                if isinstance(getattr(executor, "study_names", None), dict):
+                    executor.study_names[var] = new_name
+                return True
+    return False
 
 
 def _remove_study_objects(executor, names: list) -> None:
@@ -619,7 +910,10 @@ def sketch_of(executor, name) -> Sketch:
 
 def results_of(executor, name: str) -> list:
     """The published feature's result objects that hold a shape."""
-    feat = state(executor).ns[name].feature()
+    obj = state(executor).ns[name]
+    if isinstance(obj, _ForeignFeature) and obj._res is not None:
+        return [obj._res] if obj._res.shape() is not None else []
+    feat = obj.feature()
     return [r for r in feat.results() if r.shape() is not None]
 
 
@@ -762,17 +1056,18 @@ def check_results(executor, names: list) -> dict:
     st = state(executor)
     out = {}
     for name in names:
-        if name in st.sketches or st.objects.get(name) in CONSTRUCTION:
+        var = resolve_name(st, name) or name
+        if var in st.sketches or st.objects.get(var) in CONSTRUCTION:
             out[name] = {"status": "skip"}
-        elif name not in st.objects or name not in st.ns:
+        elif var not in st.objects or var not in st.ns:
             out[name] = {"status": "missing"}
         else:
-            feat = st.ns[name].feature()
+            feat = st.ns[var].feature()
             err = feat.error()
             if err or not any(r.shape() is not None for r in feat.results()):
                 out[name] = {"status": "broken", "detail": err or "it has no result"}
             else:
-                out[name] = shape_status(measure(executor, name))
+                out[name] = shape_status(measure(executor, var))
     return out
 
 

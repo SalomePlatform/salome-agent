@@ -407,3 +407,16 @@ def test_a_re_read_is_saved_under_the_turn_of_the_image(conv, monkeypatch):
     assert images[-1] == {"event": "image", "turn": 0, "spec": {"summary": "4 slots and bars"},
                           "at": 1}
     assert {e["turn"] for e in images} == {0}
+
+
+def test_planned_turn_message_uses_stage_built_summary(conv, monkeypatch):
+    _fake_drive(monkeypatch, {
+        "build_graph": _graph_with(1).to_dict(),
+        "stages": {0: {"status": "ok", "built": "Inspected Mesh_1: 5744 nodes, aspect ratio 1.02..2.39."}},
+    })
+    events = []
+    r = conv.turn("inspect Mesh_1", on_event=events.append, on_gate=None)
+    assert r.status == "ok"
+    assert r.message == "Inspected Mesh_1: 5744 nodes, aspect ratio 1.02..2.39."
+    done = [e for e in events if e["kind"] == "turn_done"][-1]
+    assert done["data"]["message"] == r.message
