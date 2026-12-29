@@ -69,7 +69,7 @@ um.Compute()
 
         r_new = c.call_tool("make_box", {"dx": 5.0, "dy": 5.0, "dz": 5.0}, module="geom")
         assert r_new["ok"]
-        var = r_new["name"]
+        var = r_new["records"][0]["out_vars"][0]
         r_rn = c.call_tool("rename_object", {"name": var, "new_name": "CubeNeuf"}, module="geom")
         assert r_rn["ok"] and r_rn["foreign"] is False
 
