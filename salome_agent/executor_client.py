@@ -33,6 +33,9 @@ class ExecutorClient:
     # Running total of the time spent waiting on the server's replies.
     exec_seconds = 0.0
 
+    # called with the path of each file a tool wrote (export_mesh)
+    on_file = None
+
     def __init__(self, host: str, port: int, token: str, run_id: str,
                  record_path: str | None = None, hold: bool = False,
                  run_dir: str | None = None):
@@ -143,7 +146,10 @@ class ExecutorClient:
         if module is not None:
             extra["module"] = module
         limit = (_tool_timeout(module, name) or TOOL_TIMEOUT) + REFRESH_TIMEOUT
-        return self._call("call_tool", limit, name=name, args=args, **extra)
+        r = self._call("call_tool", limit, name=name, args=args, **extra)
+        if self.on_file is not None and r.get("ok") and r.get("path"):
+            self.on_file(r["path"])
+        return r
 
     def rename(self, old_name: str, new_name: str, component: str | None = None):
         extra = {"component": component} if component is not None else {}

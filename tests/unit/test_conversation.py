@@ -420,3 +420,42 @@ def test_planned_turn_message_uses_stage_built_summary(conv, monkeypatch):
     assert r.message == "Inspected Mesh_1: 5744 nodes, aspect ratio 1.02..2.39."
     done = [e for e in events if e["kind"] == "turn_done"][-1]
     assert done["data"]["message"] == r.message
+
+
+def test_a_file_written_during_the_turn_is_an_event(conv, monkeypatch):
+    def fake(app, inp, cfg, mapper, llm, on_event, on_gate, cancel):
+        conv.client.on_file("/runs/r1/mesh_1.med")
+        return {**inp, "build_graph": _graph_with(1).to_dict()}
+
+    monkeypatch.setattr(conv_mod, "drive", fake)
+    events = []
+    conv.turn("export it", on_event=events.append, on_gate=None)
+    assert [e["data"] for e in events if e["kind"] == "file_written"] == [
+        {"path": "/runs/r1/mesh_1.med"}]
+    assert conv.client.on_file is None          # an undo outside a turn reports nothing
+
+
+def test_on_file_is_dropped_when_the_turn_raises(conv, monkeypatch):
+    def fake(*a):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(conv_mod, "drive", fake)
+    with pytest.raises(RuntimeError):
+        conv.turn("export it", on_event=lambda e: None, on_gate=None)
+    assert conv.client.on_file is None
+
+
+@pytest.mark.parametrize("reply, seen", [
+    ({"ok": True, "path": "/runs/r1/mesh_1.med"}, ["/runs/r1/mesh_1.med"]),
+    ({"ok": False, "error": "format must be one of med"}, []),
+    ({"ok": True}, []),
+])
+def test_the_client_reports_only_files_a_tool_wrote(monkeypatch, reply, seen):
+    from salome_agent.executor_client import ExecutorClient
+    client = ExecutorClient.__new__(ExecutorClient)
+    monkeypatch.setattr(client, "_call", lambda *a, **k: reply)
+    assert client.call_tool("export_mesh", {}, module="smesh") == reply     # nobody listens
+    got = []
+    client.on_file = got.append
+    client.call_tool("export_mesh", {}, module="smesh")
+    assert got == seen

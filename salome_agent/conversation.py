@@ -118,9 +118,17 @@ class Conversation:
                 shown.extend(names)
                 self._viewer("display", names)
 
-        final = drive(build_graph(batch=self.batch), inp, cfg,
-                      EventMapper(self.run_id, self.run_dir), self.llm, on_stage_event, on_gate,
-                      cancel)
+        # From the tool's own result, whichever path ran it (a stage, a chat edit,
+        # a replay): the model's summary may claim a file that was never written.
+        if self.client is not None:
+            self.client.on_file = lambda path: self._event(on_event, "file_written", path=path)
+        try:
+            final = drive(build_graph(batch=self.batch), inp, cfg,
+                          EventMapper(self.run_id, self.run_dir), self.llm, on_stage_event,
+                          on_gate, cancel)
+        finally:
+            if self.client is not None:
+                self.client.on_file = None
         result = self._settle(final, before)
         if not self.ended:
             results = set(self.graph.result_names())
