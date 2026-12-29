@@ -300,7 +300,7 @@ def forget(executor, names: list) -> list:
             st.ns.pop(v, None)
         elif gvar is not None:
             g = st.geo_groups.pop(gvar)
-            st.display_names.pop(gvar, None)
+            renamed = st.display_names.pop(gvar, None)
             gshape = st.ns.get(gvar)
             for m, info in st.meshes.items():
                 v = mesh_var(info, m)
@@ -322,10 +322,16 @@ def forget(executor, names: list) -> list:
                 info.local_sizes.pop(gvar, None)
                 for k in [k for k in info.algos if k[1] == gvar]:
                     info.algos.pop(k, None)
-            # A GEOM group's study entry goes with the server's own forget, run first.
+            # A GEOM group's study entry goes with the server's own forget, run
+            # first, unless a rename hid it from there.
             if g.owner == "shaper":
                 from executor.shaper.state import forget as shaper_forget
                 shaper_forget(executor, [gvar])
+            elif renamed and gshape is not None:
+                salome = st.ns["salome"]
+                sobj = salome.myStudy.FindObjectID(salome.ObjectToID(gshape))
+                if sobj is not None and sobj.GetAllAttributes():
+                    salome.myStudy.NewBuilder().RemoveObjectWithChildren(sobj)
             st.ns.pop(gvar, None)
         else:
             continue

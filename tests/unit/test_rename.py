@@ -22,7 +22,8 @@ from executor.geom.helpers import get_shape
 from executor.shaper import state as sh_state
 from executor.shaper.queries import tool_rename_object as shaper_rename
 from executor.smesh import call_tool as smesh_call, check_results as smesh_check
-from executor.smesh.state import MeshInfo, SmeshState, shape_ref
+from executor.smesh.editing import forget as smesh_forget
+from executor.smesh.state import GeoGroup, MeshInfo, SmeshState, shape_ref
 from executor.study_naming import validate_study_name
 from salome_agent.build_graph import BuildGraph
 from salome_agent.nodes.assembler import render_script
@@ -1199,3 +1200,15 @@ def test_rename_outside_the_cad_components_needs_the_component():
     assert study.FindObjectByName("Case", "FIELDS")
     r = rename_in_study(b, "Case", "Run", component="FIELDS")
     assert r["ok"] and study.FindObjectByName("Run", "FIELDS")
+
+
+def test_forget_of_a_renamed_geom_group_of_smesh_removes_it_from_the_study():
+    b, study, _, add_to_study = _make_geom_backend()
+    group = _FakeGeomShape("group")
+    add_to_study(group, "inlet")
+    st = SmeshState({"salome": b.namespace["salome"], "smesh": object(), "inlet": group})
+    st.geo_groups["inlet"] = GeoGroup("box_1", "geom", "face")
+    b.__dict__["smesh_state"] = st
+    assert smesh_call(b, "rename_object", {"name": "inlet", "new_name": "Entree"})["ok"]
+    smesh_forget(b, ["inlet"])
+    assert not study.FindObjectByName("Entree", "GEOM")
