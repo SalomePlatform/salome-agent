@@ -10,6 +10,7 @@ from agent_server import handshake
 from salome_agent.build_graph import BuildGraph
 from salome_agent.executor_client import ExecutorClient
 from salome_agent.nodes.assembler import render_script
+from salome_agent.replay import apply_edit, sync
 
 from ._salome_root import SALOME_ROOT
 
@@ -105,5 +106,114 @@ um.Compute()
                  r_fm["records"], 0, module="smesh")
         script = render_script(g, "rename_live")
         compile(script, "result.py", "exec")
+    finally:
+        c.close()
+
+
+_SEED = """
+for name, size in (("M", 10.0), ("Y", 40.0)):
+    geompy.addToStudy(geompy.MakeBoxDXDYDZ(size, size, size), name)
+b = geompy.MakeBoxDXDYDZ(20.0, 20.0, 20.0)
+geompy.addToStudy(b, "Base")
+f = geompy.SubShapeAllSorted(b, geompy.ShapeType["FACE"])[0]
+geompy.addToStudyInFather(b, f, "F")
+for name, n in (("MeshM", 2), ("MeshY", 4)):
+    m = smesh.Mesh(b, name)
+    m.Segment().NumberOfSegments(n)
+    m.Quadrangle()
+    m.Segment(geom=f).NumberOfSegments(2 * n)
+    m.GetSubMesh(f, "Local")
+    m.Compute()
+"""
+
+
+def _step(c, g, bid, module, tool, args):
+    r = c.call_tool(tool, args, module=module)
+    assert r["ok"], r
+    return g.append(bid, tool, args, r["records"], 0, module=module)
+
+
+def test_edit_before_reused_names_and_undo_live(running_server, tmp_path):
+    """M -> N then Y -> M: an edit of a step on the first M must not use Y."""
+    seed = _fresh_client("seed_reuse")
+    seed.clear_study()
+    r = seed.run(_SEED, timeout=60)
+    assert r["ok"], r
+    seed.close()
+
+    c = _fresh_client("reuse_live", run_dir=str(tmp_path))
+    try:
+        g = BuildGraph()
+        g.requests = ["work on M"]
+        bg = g.add_block(0, "stage 1/2: geom", "geom", [])
+        bm = g.add_block(0, "stage 2/2: smesh", "smesh", [])
+        n_tr = _step(c, g, bg, "geom", "translate", {"shape": "M", "dx": 5.0, "dy": 0.0, "dz": 0.0})
+        n_exp = _step(c, g, bm, "smesh", "export_mesh", {"mesh": "MeshM", "format": "med"})
+        before = g.copy()
+        for old, new in (("M", "N"), ("Y", "M")):
+            _step(c, g, bg, "geom", "rename_object", {"name": old, "new_name": new})
+            _step(c, g, bm, "smesh", "rename_object", {"name": f"Mesh{old}", "new_name": f"Mesh{new}"})
+        _step(c, g, bm, "smesh", "rename_object",
+              {"name": "Local", "new_name": "Fine", "mesh": "MeshN"})
+
+        def names():
+            return sorted(o["name"] for o in c.list_study()["objects"] if not o["owned"])
+
+        def width(name):
+            r = c.call_tool("measure", {"names": [name]})
+            assert r["ok"] and r["measurements"].get(name), r
+            x0, x1 = r["measurements"][name]["bbox"][:2]
+            return x1 - x0
+
+        renamed = names()
+        assert {"N", "M", "MeshN", "MeshM", "Fine", "Local"} <= set(renamed)
+        assert not {"Y", "MeshY"} & set(renamed)
+
+        edited, _ = apply_edit(c, g, n_tr, "dx", 7.0)
+        moved = edited.nodes[n_tr].out_vars[0]
+        assert width(moved) == pytest.approx(10.0, abs=1e-3)
+        assert width("N") == pytest.approx(10.0, abs=1e-3) and width("M") == pytest.approx(40.0, abs=1e-3)
+        assert names() == renamed
+
+        edited, _ = apply_edit(c, edited, n_exp, "format", "unv")
+        assert names() == renamed
+        expected = tmp_path / "expected.unv"
+        r = c.run(f'smesh.Mesh(find_object("MeshN", "SMESH")).ExportUNV({str(expected)!r})', timeout=60)
+        assert r["ok"], r
+        assert (tmp_path / "MeshM.unv").stat().st_size == expected.stat().st_size
+
+        back = sync(c, current=edited, target=before)
+        assert width(back.nodes[n_tr].out_vars[0]) == pytest.approx(10.0, abs=1e-3)
+        assert {"M", "Y", "MeshM", "MeshY"} <= set(names())
+        assert names().count("Local") == 2 and "Fine" not in names()
+
+        # result.py, run in order on the study as it was, gives the same names
+        script = render_script(edited, "reuse_live")
+        c.forget(back.all_out_vars())
+        r = c.run(script, timeout=60)
+        assert r["ok"], r
+        assert {"N", "M", "MeshN", "MeshM", "Fine", "Local"} <= set(names())
+        assert not {"Y", "MeshY"} & set(names())
+    finally:
+        c.close()
+
+
+def test_rename_of_a_built_shaper_solid_is_kept_by_an_edit_live(running_server):
+    c = _fresh_client("shaper_live")
+    c.clear_study()
+    try:
+        assert c.run('geompy.addToStudy(geompy.MakeBoxDXDYDZ(1, 1, 1), "Body")', timeout=60)["ok"]
+        g = BuildGraph()
+        g.requests = ["a box"]
+        bid = g.add_block(0, "stage 1/1: shaper", "shaper", [])
+        n_box = _step(c, g, bid, "shaper", "make_box",
+                      {"center": [0, 0, 0], "dx": 5.0, "dy": 5.0, "dz": 5.0})
+        box = g.nodes[n_box].out_vars[0]
+        _step(c, g, bid, "shaper", "rename_object", {"name": box, "new_name": "Body"})
+        apply_edit(c, g, n_box, "dx", 8.0)
+        m = c.call_tool("measure", {"names": [box]}, module="shaper")["measurements"][box]
+        assert m["volume"] == pytest.approx(200.0)
+        comps = sorted(o["component"] for o in c.list_study()["objects"] if o["name"] == "Body")
+        assert comps == ["GEOM", "SHAPERSTUDY"]     # the user's GEOM box is still there
     finally:
         c.close()
