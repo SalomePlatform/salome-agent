@@ -83,6 +83,34 @@ def _find(study, name, components=_SHAPE_COMPONENTS, study_names: dict | None = 
     return out
 
 
+def _forget_targets(namespace: dict, geom_bindings: dict, name: str,
+                    study_names: dict | None) -> list:
+    """The study objects `name` (a handle, or the new name of a renamed object)
+    stands for. The new name alone does not tell: the user may have given it to
+    an object of theirs since, or in another component."""
+    salome = namespace["salome"]
+    study = salome.myStudy
+    study_names = study_names or {}
+    renamed = [var for var, disp in study_names.items() if disp == name]
+    is_handle = name in geom_bindings or name in study_names or not renamed
+    out: dict = {}
+    for var in [*([name] if is_handle else []), *(v for v in renamed if v != name)]:
+        found = []
+        if var in geom_bindings and hasattr(salome, "ObjectToID"):
+            try:
+                found = [study.FindObjectID(salome.ObjectToID(geom_bindings[var]))]
+            except Exception:
+                found = []
+        found = [o for o in found if _is_live_sobject(o)]
+        if not found:
+            found = _find(study, var)
+            if var in study_names:
+                comp = "GEOM" if var in geom_bindings else "SHAPERSTUDY"
+                found += _find(study, study_names[var], (comp,))
+        out.update((o.GetID(), o) for o in found)
+    return list(out.values())
+
+
 def _is_owned(name: str, owned, name_prefix: str) -> bool:
     if owned is None:
         return True
@@ -102,9 +130,10 @@ def forget_names(namespace: dict, geom_bindings: dict, names: list, erase=None,
             keys += [var for var, disp in list(study_names.items()) if disp == name]
         if not any(_is_owned(k, owned, name_prefix) for k in keys):
             continue
+        targets = _forget_targets(namespace, geom_bindings, name, study_names)
         for k in keys:
             geom_bindings.pop(k, None)
-        for sobj in _find(study, name, study_names=study_names):
+        for sobj in targets:
             if erase is not None:
                 try:
                     erase(sobj.GetID())

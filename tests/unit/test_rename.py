@@ -1074,3 +1074,31 @@ def test_edit_before_a_rename_whose_new_name_had_spaces_around_it():
         _MOVE_M, ("rename_object", {"name": "M", "new_name": " N "}))
     new, _ = apply_edit(client, g, "n1", "dx", 5)
     assert named(_moved(new)) == ["tr(first)"] and named("N") == ["first"]
+
+
+# ---------------------------------------------------------------------------
+# 8. A name given by a rename may belong to something else too
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("by_new_name", [False, True])
+def test_forget_of_a_renamed_shape_leaves_a_later_object_of_that_name(by_new_name):
+    b, study, _, add_to_study = _make_geom_backend()
+    box = geom_call(b, "make_box", {"dx": 1, "dy": 1, "dz": 1})["records"][0]["out_vars"][0]
+    assert geom_call(b, "rename_object", {"name": box, "new_name": "Lid"})["ok"]
+    imported = _FakeGeomShape("imported")
+    add_to_study(imported, "Lid")
+    r = b.forget(["Lid" if by_new_name else box])
+    assert r["removed"]
+    assert [o.GetObject() for o in study.FindObjectByName("Lid", "GEOM")] == [imported]
+    assert box not in b.geom_bindings and box not in b.study_names
+
+
+@pytest.mark.parametrize("by_new_name", [False, True])
+def test_forget_of_a_renamed_shaper_object_leaves_the_geom_object_of_that_name(by_new_name):
+    b, study, _, add_to_study = _make_geom_backend()
+    b.shaper_state = SimpleNamespace(objects={"ext_1": "solid"}, display_names={"ext_1": "Body"})
+    b.study_names["ext_1"] = "Body"
+    study.add("SHAPERSTUDY", "Body", "0:1:2:1", object())
+    add_to_study(_FakeGeomShape("user"), "Body")
+    b.forget(["Body" if by_new_name else "ext_1"])
+    assert study.FindObjectByName("Body", "GEOM")
+    assert not study.FindObjectByName("Body", "SHAPERSTUDY")
