@@ -444,6 +444,7 @@ class ToolSpecialist:
             messages.append(assistant_tool_turn(tool_calls, response.get("raw_message"),
                                                 response.get("reasoning")))
             batch_error = None
+            undone: list[str] = []      # calls of this reply that failed or did not run
             finish_call = None
             made: dict[str, list] = {}
             for k, c in enumerate(tool_calls):
@@ -510,6 +511,7 @@ class ToolSpecialist:
                            f"loaded now ({', '.join(sorted(added))}): read its parameters "
                            "in your tool list and call it again.")
                     log.info("  %s called before loading -> loaded, not run", name)
+                    undone.append(name)
                     messages.append({"role": "tool", "tool_call_id": call_id, "content": obs})
                     continue
                 key = _call_key(name, args)
@@ -533,6 +535,7 @@ class ToolSpecialist:
                         + _repeat_warning(repeats))}
                     batch_error = {"phase": "exec", "message": failed_calls[key],
                                    "offending_line": None, "traceback": None}
+                    undone.append(name)
                     messages.append({"role": "tool", "tool_call_id": call_id,
                                      "content": spec.render_result(result)})
                     continue
@@ -564,6 +567,7 @@ class ToolSpecialist:
                             risky_since_measure += 1
                 else:
                     failed_calls[key] = result["error"]
+                    undone.append(name)
                     batch_error = {"phase": "exec", "message": result["error"],
                                    "offending_line": None, "traceback": None}
                     log.debug("    tool %s failed: %s", name, result["error"])
@@ -590,6 +594,13 @@ class ToolSpecialist:
 
             if finish_call is not None:
                 call_id, args, term = finish_call
+                if term is spec.terminator and undone:
+                    # Its summary was written before the model could read the error.
+                    log.info("  %s: finish refused, sent along with calls that failed (%s)",
+                             term.name, ", ".join(undone))
+                    messages.append({"role": "tool", "tool_call_id": call_id,
+                                     "content": _unread_failure_refusal(term.name, undone)})
+                    continue
                 warnings = []
                 conflict = None
                 if term is spec.terminator and args.get("request_conflict"):
@@ -661,6 +672,13 @@ class ToolSpecialist:
                     "their placement before continuing."})
                 risky_since_measure = 0
         return _with_calls(spec.on_exhausted(call_log, last_error), calls)
+
+
+def _unread_failure_refusal(finish: str, undone: list[str]) -> str:
+    names = ", ".join(dict.fromkeys(undone))
+    return (f"{finish} refused: you sent it in the same reply as {names}, which failed or "
+            "was not run (see the result above). Correct the call and make it again; if it "
+            f"cannot work, call {finish} and say what was not done.")
 
 
 _QUOTE_MAX_WORDS = 8

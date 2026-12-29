@@ -713,3 +713,65 @@ def test_a_server_death_mid_stage_returns_the_calls_with_the_fatal():
         {"module": "toy"}, llm, MagicMock(), iteration_cap=3)
     assert result["fatal"].startswith("SALOME agent server unavailable")
     assert [c["tool"] for c in result["calls"]] == ["work"]
+
+
+def _tool_replies(llm, i):
+    """The tool messages the model had been sent by its call number i."""
+    sent = llm.chat.call_args_list[i].kwargs["messages"]
+    return [m["content"] for m in sent if m.get("role") == "tool"]
+
+
+def test_finish_in_the_same_reply_as_a_failed_call_is_refused():
+    # seen live: export_mesh without its format, then "Exported the mesh" at once
+    llm = MagicMock()
+    llm.chat.side_effect = [
+        _resp(("work", {}), ("done", {"summary": "worked"})),
+        _resp(("work", {"format": "med"}), ("done", {"summary": "worked"})),
+    ]
+    client = MagicMock()
+    client.call_tool.side_effect = [{"ok": False, "error": "format must be one of med"},
+                                    {"ok": True, "records": []}]
+    result = ToolSpecialist(_spec()).run({"module": "toy"}, llm, client, iteration_cap=4)
+    assert result["out"] == {"summary": "worked"}
+    assert llm.chat.call_count == 2
+    error, refusal = _tool_replies(llm, 1)
+    assert "format must be one of med" in error
+    assert "done refused" in refusal and "work" in refusal
+
+
+def test_finish_alone_after_a_failed_call_is_accepted():
+    # the model has read the error by then: it may finish and say so
+    llm = MagicMock()
+    llm.chat.side_effect = [_resp(("work", {}), ("done", {"summary": "worked"})),
+                            _resp(("done", {"summary": "could not work"}))]
+    client = MagicMock()
+    client.call_tool.return_value = {"ok": False, "error": "boom"}
+    result = ToolSpecialist(_spec()).run({"module": "toy"}, llm, client, iteration_cap=4)
+    assert result["out"] == {"summary": "could not work"}
+
+
+def test_finish_in_the_same_reply_as_a_call_that_was_not_loaded_is_refused():
+    llm = MagicMock()
+    llm.chat.side_effect = [_resp(("extra", {}), ("done", {})),
+                            _resp(("extra", {}), ("done", {}))]
+    client = MagicMock()
+    client.call_tool.return_value = {"ok": True, "records": []}
+    spec = _spec(categories=("more",), core_tools=frozenset({"work"}),
+                 tools_for=lambda c: {
+                     n: {"name": n, "parameters": {}, "description": n, "category": cat}
+                     for n, cat in (("work", "base"), ("extra", "more"))})
+    ToolSpecialist(spec).run({"module": "toy"}, llm, client, iteration_cap=4)
+    assert client.call_tool.call_count == 1
+    assert "extra" in _tool_replies(llm, 1)[-1] and "refused" in _tool_replies(llm, 1)[-1]
+
+
+def test_another_terminator_is_accepted_after_a_failed_call():
+    llm = MagicMock()
+    llm.chat.side_effect = [_resp(("work", {}), ("give_up", {}))]
+    client = MagicMock()
+    client.call_tool.return_value = {"ok": False, "error": "boom"}
+    give_up = Terminator(name="give_up", schema={"type": "object", "properties": {}},
+                         description="stop", handle=lambda args, call_log: {"gave_up": True})
+    result = ToolSpecialist(_spec(extra_terminators=(give_up,))).run(
+        {"module": "toy"}, llm, client, iteration_cap=2)
+    assert result["gave_up"] is True
