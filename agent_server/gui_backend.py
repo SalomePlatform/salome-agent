@@ -6,8 +6,10 @@ import SalomePyQt
 
 if SalomePyQt.usePySide():
     from PySide2.QtCore import QObject, Signal as _Signal, Qt
+    from PySide2.QtWidgets import QApplication, QTreeView
 else:
     from PyQt5.QtCore import QObject, pyqtSignal as _Signal, Qt
+    from PyQt5.QtWidgets import QApplication, QTreeView
 
 from agent_server.backend import (
     _owned_names, display_names, forget_names, hide_names, list_study_inventory, rename_in_study,
@@ -64,6 +66,14 @@ class MainThreadInvoker(QObject):
             if not timed_out:            # leave _busy LATCHED after a timeout
                 with self._lock:
                     self._busy = False
+
+
+def _repaint_trees():
+    """Redraw the Object Browser and the SHAPER tree. SALOME updates the text of
+    a renamed row without repainting it, so the old name stays until a click."""
+    for w in QApplication.allWidgets():
+        if isinstance(w, QTreeView) and w.isVisible():
+            w.viewport().update()
 
 
 class GuiBackend:
@@ -126,8 +136,11 @@ class GuiBackend:
         def _do():
             import libSALOME_Swig
             sg = libSALOME_Swig.SALOMEGUI_Swig()
-            sg.updateObjBrowser()
-            sg.UpdateView()
+            try:
+                sg.updateObjBrowser()
+                sg.UpdateView()
+            finally:
+                _repaint_trees()
         try:
             self._invoker.run_on_main(_do, timeout=REFRESH_TIMEOUT)
         except Exception:
