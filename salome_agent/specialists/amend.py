@@ -8,6 +8,7 @@ from salome_agent.replay import ReplayFailed, apply_delete, apply_edit
 from salome_agent.modules import spec_for
 from salome_agent.specialists.geom import _compact_result
 from salome_agent.specialists.tool_specialist import ToolSpecialist
+from salome_agent.study_context import rename_call
 
 AMEND_SYSTEM_PROMPT = """You amend a CAD model the user is building with you in
 a live SALOME study. The model is a build graph: each node is one tool call,
@@ -324,16 +325,10 @@ class AmendSession:
         if err:
             return {"ok": False, "error": err}
         if entry is not None:
-            comp = entry.get("component")
-            kind = entry.get("kind") or ""
-            mod = ("geom" if comp == "GEOM" else
-                   "shaper" if comp in ("SHAPER", "SHAPERSTUDY") else
-                   "smesh" if comp == "SMESH" else None)
-            if mod is not None:
+            routed = rename_call(entry, new_name)
+            if routed is not None:
+                mod, call_args = routed
                 self._last_module = mod
-                call_args = {"name": raw_name, "new_name": new_name}
-                if kind in ("mesh_group", "submesh") and entry.get("parent"):
-                    call_args["mesh"] = entry["parent"]
                 r = _call(self.client, mod, "rename_object", call_args)
                 if r.get("ok") and r.get("records"):
                     bid = self._amend_block(mod)
@@ -341,7 +336,7 @@ class AmendSession:
                                             self.turn, module=mod)
                     entry["name"] = r.get("new_name") or new_name
                     for o in self.existing_study:
-                        if o.get("component") == comp and o.get("parent") == raw_name:
+                        if o.get("component") == entry["component"] and o.get("parent") == raw_name:
                             o["parent"] = entry["name"]
                     self.events.append({
                         "event": "graph_edit", "op": "rename", "node": nid, "param": None,

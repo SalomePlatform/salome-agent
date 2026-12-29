@@ -28,6 +28,7 @@ from executor.study_naming import validate_study_name
 from salome_agent.build_graph import BuildGraph
 from salome_agent.nodes.assembler import render_script
 from salome_agent.replay import ReplayFailed, _swap, apply_delete, apply_edit, rebuild_all, sync
+from salome_agent.study_context import rename_call
 from salome_agent.specialists.amend import AmendSession, _snapshot, display_names_of
 
 
@@ -1212,3 +1213,18 @@ def test_forget_of_a_renamed_geom_group_of_smesh_removes_it_from_the_study():
     assert smesh_call(b, "rename_object", {"name": "inlet", "new_name": "Entree"})["ok"]
     smesh_forget(b, ["inlet"])
     assert not study.FindObjectByName("Entree", "GEOM")
+
+
+@pytest.mark.parametrize("entry, expected", [
+    ({"component": "GEOM", "kind": "solid"}, ("geom", {})),
+    ({"component": "GEOM", "kind": "group", "parent": "Box"}, ("geom", {})),
+    ({"component": "SHAPERSTUDY", "kind": "shape"}, ("shaper", {})),
+    ({"component": "SHAPER", "kind": "solid", "parent": "Part_1"}, ("shaper", {})),
+    ({"component": "SMESH", "kind": "mesh"}, ("smesh", {})),
+    ({"component": "SMESH", "kind": "mesh_group", "parent": "M"}, ("smesh", {"mesh": "M"})),
+    ({"component": "SMESH", "kind": "submesh", "parent": "M"}, ("smesh", {"mesh": "M"})),
+    ({"component": "FIELDS"}, None),
+])
+def test_rename_call_picks_the_module_of_a_study_object(entry, expected):
+    got = rename_call({"name": "Old", **entry}, "New")
+    assert got == (expected and (expected[0], {"name": "Old", "new_name": "New", **expected[1]}))
