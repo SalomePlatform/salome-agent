@@ -26,7 +26,7 @@ from executor.smesh.state import MeshInfo, SmeshState, shape_ref
 from executor.study_naming import validate_study_name
 from salome_agent.build_graph import BuildGraph
 from salome_agent.nodes.assembler import render_script
-from salome_agent.replay import apply_delete, apply_edit, rebuild_all, sync
+from salome_agent.replay import ReplayFailed, _swap, apply_delete, apply_edit, rebuild_all, sync
 from salome_agent.specialists.amend import AmendSession, _snapshot, display_names_of
 
 
@@ -886,3 +886,191 @@ def test_tool_specialist_allows_rename_only_smesh_stage_without_computed_mesh():
         request="rename Mesh_1 to Maillage",
     )
     assert not res.get("fatal") and res["result_names"] == ["Maillage"]
+
+
+# ---------------------------------------------------------------------------
+# 7. Rebuilding steps that ran before a rename of a pre-existing object
+# ---------------------------------------------------------------------------
+class _BackendClient:
+    """An executor client over a HeadlessBackend with the real GEOM tools."""
+
+    def __init__(self, backend):
+        self.b = backend
+
+    def call_tool(self, name, args, pin=None, module=None):
+        assert module in (None, "geom")
+        return geom_call(self.b, name, args, pin=pin)
+
+    def forget(self, names):
+        return self.b.forget(names)
+
+
+def _geom_conversation(*steps):
+    """Run `steps` for real on a study holding the pre-existing `M` and `Y`."""
+    b, study, _, add_to_study = _make_geom_backend()
+    add_to_study(_FakeGeomShape("first"), "M")
+    add_to_study(_FakeGeomShape("second"), "Y")
+    client = _BackendClient(b)
+    g = BuildGraph()
+    g.requests = ["work on M"]
+    bid = g.add_block(0, "stage 1/1: geom", "geom", [])
+    for tool, args in steps:
+        r = client.call_tool(tool, args)
+        assert r["ok"], r
+        g.append(bid, tool, args, r["records"], 0)
+
+    def named(name):
+        return [o.GetObject().tag for o in study.FindObjectByName(name, "GEOM")]
+
+    return client, g, named
+
+
+def _moved(g):
+    return g.nodes["n1"].out_vars[0]
+
+
+_MOVE_M = ("translate", {"shape": "M", "dx": 1, "dy": 0, "dz": 0})
+_M_TO_N = ("rename_object", {"name": "M", "new_name": "N"})
+_Y_TO_M = ("rename_object", {"name": "Y", "new_name": "M"})
+
+
+def test_edit_of_a_step_before_a_rename_uses_the_object_that_had_the_name_then():
+    client, g, named = _geom_conversation(_MOVE_M, _M_TO_N, _Y_TO_M)
+    new, _ = apply_edit(client, g, "n1", "dx", 5)
+    assert named(_moved(new)) == ["tr(first)"]
+    assert named("N") == ["first"] and named("M") == ["second"] and named("Y") == []
+    # result.py runs in order: the step looks M up before the renames
+    script = render_script(new, "r1")
+    assert script.index('find_object("M", "GEOM")') < script.index("'N')") < script.index("'M')")
+
+
+def test_edit_before_a_rename_when_a_built_object_took_the_old_name():
+    client, g, named = _geom_conversation(
+        _MOVE_M, _M_TO_N, ("make_box", {"dx": 1, "dy": 1, "dz": 1}))
+    box = g.nodes["n3"].out_vars[0]
+    for name in ("Tmp", "M"):
+        args = {"name": box, "new_name": name}
+        r = client.call_tool("rename_object", args)
+        assert r["ok"], r
+        g.append("b1", "rename_object", args, r["records"], 0)
+    new, _ = apply_edit(client, g, "n1", "dx", 5)
+    assert named(_moved(new)) == ["tr(first)"]
+    assert named("N") == ["first"] and named("M") == ["box(1.0,1.0,1.0)"]
+
+
+def test_failed_edit_before_a_rename_puts_the_names_back():
+    client, g, named = _geom_conversation(_MOVE_M, _M_TO_N, _Y_TO_M)
+    with pytest.raises(ReplayFailed):
+        apply_edit(client, g, "n1", "dx", "not a number")
+    assert named(_moved(g)) == ["tr(first)"]
+    assert named("N") == ["first"] and named("M") == ["second"] and named("Y") == []
+
+
+def test_failed_edit_after_some_renames_ran_again_puts_the_names_back():
+    client, g, named = _geom_conversation(
+        _MOVE_M, _M_TO_N, _Y_TO_M,
+        ("translate", {"shape": "N", "dx": 1, "dy": 0, "dz": 0}))
+    broken = g.copy()
+    broken.nodes["n4"].tool_args["dx"] = "not a number"
+    broken.nodes["n1"].tool_args["dx"] = 5
+    with pytest.raises(ReplayFailed):
+        _swap(client, g, broken, ["n1", "n4"])
+    assert named(_moved(g)) == ["tr(first)"]
+    assert named(g.nodes["n4"].out_vars[0]) == ["tr(first)"]
+    assert named("N") == ["first"] and named("M") == ["second"] and named("Y") == []
+
+
+def test_undo_of_an_edit_before_a_rename():
+    client, g, named = _geom_conversation(_MOVE_M, _M_TO_N, _Y_TO_M)
+    edited, _ = apply_edit(client, g, "n1", "dx", 5)
+    back = sync(client, current=edited, target=g)
+    assert named(_moved(back)) == ["tr(first)"]
+    assert named("N") == ["first"] and named("M") == ["second"]
+
+
+def test_undo_of_an_edit_and_the_renames_that_followed_it():
+    client, g, named = _geom_conversation(_MOVE_M, _M_TO_N, _Y_TO_M)
+    before = g.copy()
+    for nid in ("n2", "n3"):
+        before.delete(nid)
+    edited, _ = apply_edit(client, g, "n1", "dx", 5)
+    back = sync(client, current=edited, target=before)
+    assert named(_moved(back)) == ["tr(first)"]
+    assert named("M") == ["first"] and named("Y") == ["second"] and named("N") == []
+
+
+def test_edit_of_the_new_name_of_a_pre_existing_object():
+    client, g, named = _geom_conversation(_MOVE_M, _M_TO_N)
+    apply_edit(client, g, "n2", "new_name", "P")
+    assert named("P") == ["first"] and named("N") == [] and named("M") == []
+
+
+def test_rebuild_all_when_a_built_object_took_the_old_name():
+    client, g, named = _geom_conversation(
+        _MOVE_M, _M_TO_N, ("make_box", {"dx": 1, "dy": 1, "dz": 1}))
+    args = {"name": g.nodes["n3"].out_vars[0], "new_name": "M"}
+    r = client.call_tool("rename_object", args)
+    g.append("b1", "rename_object", args, r["records"], 0)
+    new = rebuild_all(client, g)
+    assert named(_moved(new)) == ["tr(first)"]
+    assert named("N") == ["first"] and named("M") == ["box(1.0,1.0,1.0)"]
+
+
+def test_edit_with_only_renames_of_built_objects_makes_no_extra_call():
+    client, g, named = _geom_conversation(
+        ("make_box", {"dx": 1, "dy": 1, "dz": 1}), ("make_box", {"dx": 2, "dy": 2, "dz": 2}))
+    args = {"name": g.nodes["n2"].out_vars[0], "new_name": "Lid"}
+    g.append("b1", "rename_object", args, client.call_tool("rename_object", args)["records"], 0)
+    calls = []
+    real = client.call_tool
+    client.call_tool = lambda name, *a, **k: calls.append(name) or real(name, *a, **k)
+    apply_edit(client, g, "n1", "dx", 5)
+    assert calls == ["make_box"]
+
+
+@pytest.mark.parametrize("module", ["shaper", "smesh"])
+def test_edit_before_a_rename_goes_to_the_module_of_each_step(module):
+    objects = {"M": "first", "Y": "second"}
+    used = []
+
+    class _Client:
+        def call_tool(self, name, args, pin=None, module=None):
+            assert module == expected
+            if args["name"] not in objects:
+                return {"ok": False, "error": f"no object named {args['name']!r}"}
+            if name == "rename_object":
+                objects[args["new_name"]] = objects.pop(args["name"])
+                return {"ok": True, "records": [{"code": "", "out_vars": [], "keep": True}]}
+            used.append(objects[args["name"]])
+            return {"ok": True, "records": [{"code": "", "out_vars": ["out_1"]}]}
+
+        def forget(self, names):
+            return {"ok": True}
+
+    expected = module
+    client = _Client()
+    g = BuildGraph()
+    bid = g.add_block(0, "s", module, [])
+    for tool, args in (("use", {"name": "M", "size": 1}), _M_TO_N, _Y_TO_M):
+        r = client.call_tool(tool, args, module=module)
+        g.append(bid, tool, args, r["records"], 0, module=module)
+    apply_edit(client, g, "n1", "size", 2)
+    assert used == ["first", "first"]
+    assert objects == {"N": "first", "M": "second"}
+
+
+def test_edit_refused_when_the_user_reused_the_old_name_keeps_every_rename():
+    client, g, named = _geom_conversation(
+        _MOVE_M, _M_TO_N, ("rename_object", {"name": "Y", "new_name": "Q"}))
+    client.b.namespace["geompy"].addToStudy(_FakeGeomShape("imported"), "M")
+    with pytest.raises(ReplayFailed, match="'M' already exists"):
+        apply_edit(client, g, "n1", "dx", 5)
+    assert named("N") == ["first"] and named("Q") == ["second"] and named("M") == ["imported"]
+    assert named(_moved(g)) == ["tr(first)"]
+
+
+def test_edit_before_a_rename_whose_new_name_had_spaces_around_it():
+    client, g, named = _geom_conversation(
+        _MOVE_M, ("rename_object", {"name": "M", "new_name": " N "}))
+    new, _ = apply_edit(client, g, "n1", "dx", 5)
+    assert named(_moved(new)) == ["tr(first)"] and named("N") == ["first"]
