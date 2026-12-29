@@ -135,6 +135,25 @@ def _rename_mesh_group(st, hit: tuple, new_name: str) -> dict:
     return _renamed_in_mesh(info, m, code, gvar or new_name, old_display, new_name)
 
 
+def _rename_submesh(st, m: str, raw_name: str, new_name: str) -> dict:
+    info = st.meshes[m]
+    v = mesh_var(info, m)
+    code = (f"for _s in {v}.GetMesh().GetSubMeshes():\n"
+            f"    _o = salome.myStudy.FindObjectID(salome.ObjectToID(_s))\n"
+            f"    if _o is not None and _o.GetName() == {raw_name!r}:\n"
+            f"        smesh.SetName(_s, {new_name!r})\n"
+            f"        break")
+    run(st, code)
+    return _renamed_in_mesh(info, m, code, new_name, raw_name, new_name)
+
+
+def _submesh_names(st, m: str) -> list[str]:
+    salome = st.ns["salome"]
+    sobjs = [salome.myStudy.FindObjectID(salome.ObjectToID(s))
+             for s in st.ns[mesh_var(st.meshes[m], m)].GetMesh().GetSubMeshes()]
+    return [o.GetName() for o in sobjs if o is not None]
+
+
 def _renamed_in_mesh(info, m: str, code: str, name: str, old_name: str, new_name: str) -> dict:
     rec = record("SetName", code, recv=mesh_var(info, m))
     if info.foreign:
@@ -161,13 +180,13 @@ def _check_smesh_collision(executor, new_name: str, current_key: str) -> None:
 
 
 @tool("rename_object", category="edit",
-      description=("Rename a mesh, mesh group or geometry group (session-built or pre-existing) "
+      description=("Rename a mesh, mesh group, sub-mesh or geometry group (session-built or pre-existing) "
                    "in the SALOME Object Browser. Session handles still work in later calls. "
-                   "Pass `mesh` when renaming a mesh group on a specific mesh."),
+                   "Pass `mesh` to rename a sub-mesh, or a mesh group on a specific mesh."),
       schema={"type": "object", "properties": {
           "name": {"type": "string", "description": "published handle or current name"},
           "new_name": {"type": "string", "description": "new name in the Object Browser"},
-          "mesh": {"type": "string", "description": "optional mesh name when renaming a mesh group"}},
+          "mesh": {"type": "string", "description": "the mesh holding the sub-mesh or mesh group"}},
           "required": ["name", "new_name"]})
 def tool_rename_object(executor, args: dict):
     st = state(executor)
@@ -175,13 +194,20 @@ def tool_rename_object(executor, args: dict):
     new_name = validate_study_name(args.get("new_name"))
     mesh_hint = args.get("mesh")
 
-    # 1. Explicit mesh group via `mesh` (attaches foreign mesh if needed)
+    # 1. Mesh group or sub-mesh of `mesh` (attaches foreign mesh if needed)
     if mesh_hint is not None:
         mesh_of(executor, mesh_hint)
-        hit = _find_mesh_group(st, raw_name, resolve_mesh(executor, mesh_hint) or mesh_hint)
-        if hit is None:
-            raise ValueError(f"no mesh group named {raw_name!r} on {mesh_hint}")
-        return _rename_mesh_group(st, hit, new_name)
+        mkey = resolve_mesh(executor, mesh_hint) or mesh_hint
+        hit = _find_mesh_group(st, raw_name, mkey)
+        if hit is not None:
+            return _rename_mesh_group(st, hit, new_name)
+        count = _submesh_names(st, mkey).count(raw_name)
+        if count > 1:
+            raise ValueError(f"{mesh_hint} has {count} sub-meshes named {raw_name!r}; "
+                             "rename them in SALOME")
+        if count == 0:
+            raise ValueError(f"no mesh group or sub-mesh named {raw_name!r} on {mesh_hint}")
+        return _rename_submesh(st, mkey, raw_name, new_name)
 
     # 2. Mesh (session-built or pre-existing SMESH mesh in the study)
     mkey = resolve_mesh(executor, raw_name)

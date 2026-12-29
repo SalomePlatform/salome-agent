@@ -509,12 +509,12 @@ class _FakeMeshGroup:
 
 
 class _FakeMeshWrapper:
-    def __init__(self, name: str, groups=None, has_shape: bool = True, shape=None):
+    def __init__(self, name: str, groups=None, has_shape: bool = True, shape=None, submeshes=()):
         self._name = name
         self._groups = list(groups or [])
         self._has_shape = has_shape
         self._shape = shape
-        self.mesh_core = SimpleNamespace(name=name)
+        self.mesh_core = SimpleNamespace(name=name, GetSubMeshes=lambda: list(submeshes))
 
     def GetMesh(self):
         return self.mesh_core
@@ -828,13 +828,14 @@ def test_amend_routes_session_and_existing_study_objects_and_annotates_snapshot(
 
     assert sess.execute(client, "rename_object", {"name": "Inlet", "new_name": "Entree"})["ok"]
     assert client.calls[-1] == ("smesh", "rename_object",
-                                {"name": "Inlet", "new_name": "Entree", "mesh": "Mesh_1"})
+                                {"name": "Inlet", "new_name": "Entree", "mesh": "Maillage"})
 
-    # 4. Submesh -> falls back to client.rename()
-    r_sub = sess.execute(client, "rename_object", {"name": "Sub_1", "new_name": "SousMaillage"})
-    assert r_sub["ok"] and r_sub["in_script"] is False
-    assert client.calls[-1] == ("study", "rename", {
-        "old_name": "Sub_1", "new_name": "SousMaillage", "component": None})
+    # 4. Submesh -> smesh.rename_object on its mesh, a step like the others
+    nodes = len(sess.graph.nodes)
+    assert sess.execute(client, "rename_object", {"name": "Sub_1", "new_name": "SousMaillage"})["ok"]
+    assert client.calls[-1] == ("smesh", "rename_object",
+                                {"name": "Sub_1", "new_name": "SousMaillage", "mesh": "Maillage"})
+    assert len(sess.graph.nodes) == nodes + 1
 
 
 def test_tool_specialist_allows_rename_only_smesh_stage_without_computed_mesh():
@@ -1139,3 +1140,45 @@ def test_shaper_rename_refuses_the_handle_of_another_object(monkeypatch):
     with pytest.raises(ValueError, match="already"):
         shaper_rename(b, {"name": "ext_1", "new_name": "ext_2"})
     assert shaper_rename(b, {"name": "Lid", "new_name": "ext_2"})["ok"]
+
+
+# ---------------------------------------------------------------------------
+# 9. Sub-meshes, and objects of other components
+# ---------------------------------------------------------------------------
+def _mesh_with_submeshes(*names, foreign=True):
+    b, study, _, _ = _make_geom_backend()
+    salome = b.namespace["salome"]
+    subs = [SimpleNamespace(tag=n) for n in names]
+    ids = {id(s): f"0:1:3:1:{i}" for i, s in enumerate(subs)}
+    for s in subs:
+        study.add("SMESH", s.tag, ids[id(s)], s)
+    salome.ObjectToID = lambda o: ids.get(id(o), "")
+
+    def set_name(obj, name):
+        study.FindObjectID(ids[id(obj)])._name = name
+
+    mesh = _FakeMeshWrapper("M1", submeshes=subs)
+    st = SmeshState({"salome": salome, "smesh": SimpleNamespace(SetName=set_name), "M1": mesh})
+    st.meshes["M1"] = MeshInfo(shape="", owner="foreign", foreign=foreign, mesh_obj=mesh,
+                               var="M1", initial_name="M1")
+    b.__dict__["smesh_state"] = st
+    return b, study
+
+
+@pytest.mark.parametrize("foreign", [True, False])
+def test_smesh_rename_of_a_submesh_is_a_step_that_can_be_undone(foreign):
+    b, study = _mesh_with_submeshes("Sub_1", "Sub_2", foreign=foreign)
+    r = smesh_call(b, "rename_object", {"name": "Sub_1", "new_name": "Inlet", "mesh": "M1"})
+    assert r["ok"] and r["old_name"] == "Sub_1" and r["foreign"] is foreign
+    assert bool(r["records"][-1].get("keep")) is foreign and r["records"][-1]["recv"] == "M1"
+    assert study.FindObjectByName("Inlet", "SMESH") and study.FindObjectByName("Sub_2", "SMESH")
+    assert not study.FindObjectByName("Sub_1", "SMESH")
+    assert smesh_call(b, "rename_object", {"name": "Inlet", "new_name": "Sub_1", "mesh": "M1"})["ok"]
+    assert study.FindObjectByName("Sub_1", "SMESH")
+
+
+def test_smesh_rename_refuses_one_of_two_submeshes_of_the_same_name():
+    b, study = _mesh_with_submeshes("Sub_1", "Sub_1")
+    r = smesh_call(b, "rename_object", {"name": "Sub_1", "new_name": "Inlet", "mesh": "M1"})
+    assert not r["ok"] and "2 sub-meshes" in r["error"]
+    assert len(study.FindObjectByName("Sub_1", "SMESH")) == 2
