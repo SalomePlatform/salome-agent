@@ -4,7 +4,7 @@ import math
 
 from executor.shaper.features import _build
 from executor.shaper.state import (
-    PUBLISH_LINE, construction_info, ensure_object, new_name, offset_plane, state, tool,
+    PUBLISH_LINE, construction_info, display_name, ensure_object, new_name, offset_plane, state, tool,
 )
 
 _AXES = ("OX", "OY", "OZ")
@@ -52,7 +52,7 @@ def _point(executor, value, var: str, what: str) -> tuple[str, str, list, tuple]
     if isinstance(value, str) and value not in st.objects and value not in st.sketches:
         ensure_object(executor, value)
     if st.objects.get(value) == "point":
-        return f'model.selection("VERTEX", {value!r})', "", [value], ()
+        return f'model.selection("VERTEX", {display_name(st, value)!r})', "", [value], ()
     if value in st.objects or value in st.sketches:
         raise ValueError(f"{what}: {value!r} is not a point — give [x, y, z] or a "
                          "make_point name")
@@ -93,7 +93,7 @@ def _axis(executor, value, what: str = "axis") -> tuple[str, list]:
     if value not in st.objects and value not in st.sketches:
         ensure_object(executor, value)
     if st.objects.get(value) == "axis":
-        return f'model.selection("EDGE", {value!r})', [value]
+        return f'model.selection("EDGE", {display_name(st, value)!r})', [value]
     if value in st.objects or value in st.sketches:
         raise ValueError(f"{what}: {value!r} is not an axis — give OX, OY, OZ or a "
                          "make_axis name")

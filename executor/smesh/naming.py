@@ -1,7 +1,7 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
 from executor.smesh.state import (
-    REPUBLISH, GeoGroup, evaluate, group_ref, record, run, shape_ref, state, tool)
+    REPUBLISH, GeoGroup, canonical_shape, evaluate, group_ref, record, run, shape_ref, state, tool)
 
 _GEOM_TYPES = {"VERTEX": "vertex", "EDGE": "edge", "FACE": "face", "SOLID": "solid"}
 
@@ -18,6 +18,7 @@ _GEOM_TYPES = {"VERTEX": "vertex", "EDGE": "edge", "FACE": "face", "SOLID": "sol
           "required": ["shape", "sub_type"]})
 def tool_get_subshapes(executor, args: dict):
     expr, owner = shape_ref(executor, args.get("shape"))
+    args = {**args, "shape": canonical_shape(executor, args.get("shape"))}
     if owner == "shaper":
         from executor.shaper.subshapes import tool_get_subshapes as shaper_get
         return shaper_get(executor, args)
@@ -83,6 +84,7 @@ def tool_name_subshapes(executor, args: dict):
     from executor.shaper.groups import check_group_name, make_group
     shape, ids, name = args.get("shape"), args.get("ids"), args.get("name")
     expr, owner = shape_ref(executor, shape)
+    shape = canonical_shape(executor, shape)
     st = state(executor)
     check_group_name(name, _taken(executor))
     note, key = same_ids_note(st.geo_groups, shape, ids), ids_key(ids)

@@ -4,7 +4,8 @@ import math
 
 from executor.shaper.features import _build, _operands
 from executor.shaper.primitives import _num
-from executor.shaper.state import (SUB_TYPES, Sub, ensure_object, forget, new_name, raw_box,
+from executor.shaper.state import (SUB_TYPES, Sub, display_name, ensure_object, forget, new_name,
+                                   raw_box,
                                    results_of, state, subshapes, tool)
 
 _MAX_EXPLODE = 50
@@ -823,7 +824,7 @@ def _tools_sels(executor, names, field: str) -> tuple[list, list]:
         if n not in st.objects:
             ensure_object(executor, n)
         if st.objects.get(n) == "plane":
-            sels.append(f'model.selection("FACE", {n!r})')
+            sels.append(f'model.selection("FACE", {display_name(st, n)!r})')
             refs.append(n)
         else:
             s, r = _operands(executor, [n], field)

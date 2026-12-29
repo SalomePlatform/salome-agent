@@ -4,7 +4,7 @@ import math
 
 from executor.shaper.features import _build, _operands
 from executor.shaper.primitives import _AXIS, _XYZ, _axis, _num, _point
-from executor.shaper.state import new_name, raw_box, state, tool
+from executor.shaper.state import display_name, new_name, raw_box, state, tool
 
 _MAX_COPIES = 500
 
@@ -82,9 +82,10 @@ def _basis(executor, entity) -> tuple[str, list]:
     if entity in _BASIS:
         kind, path = _BASIS[entity]
         return f'model.selection("{kind}", "{path}")', []
-    kind = state(executor).objects.get(entity)
+    st = state(executor)
+    kind = st.objects.get(entity)
     if kind in _BASIS_KIND:
-        return f'model.selection("{_BASIS_KIND[kind]}", {entity!r})', [entity]
+        return f'model.selection("{_BASIS_KIND[kind]}", {display_name(st, entity)!r})', [entity]
     raise ValueError(f"entity must be XOY, XOZ, YOZ, OX, OY, OZ, O or a make_plane / "
                      f"make_axis / make_point name, got {entity!r}")
 

@@ -5,7 +5,8 @@ import re
 
 from executor.shaper.state import (
     CONSTRUCTION, PUBLISH_LINE, Constraint, Entity, Sketch, attach_part_records, check_id,
-    construction_info, ensure_object, KIND_TYPES, forget, geometry, history_index, new_name,
+    construction_info, display_name, ensure_object, KIND_TYPES, forget, geometry, history_index,
+    new_name,
     offset_plane, record, sketch_frame, subshapes, restore, run, sketch_of, snapshot,
     solver_error, state, status, tool, transaction,
 )
@@ -134,7 +135,7 @@ def tool_create_sketch(executor, args: dict):
         refs = [of]
     elif isinstance(plane, str) and (st.objects.get(plane) == "plane" or (ensure_object(executor, plane) and st.objects.get(plane) == "plane")):
         normal = construction_info(executor, plane)["normal"]
-        target = f'model.selection("FACE", {plane!r})'
+        target = f'model.selection("FACE", {display_name(st, plane)!r})'
         refs = [plane]
     elif isinstance(plane, dict):
         base, offset = plane.get("base"), plane.get("offset")

@@ -223,3 +223,54 @@ def test_rename_of_a_built_shaper_solid_is_kept_by_an_edit_live(running_server):
         assert comps == ["GEOM", "SHAPERSTUDY"]     # the user's GEOM box is still there
     finally:
         c.close()
+
+
+def test_tools_take_renamed_shaper_objects_by_their_new_name_live(running_server, tmp_path):
+    c = _fresh_client("newname_live", run_dir=str(tmp_path))
+    try:
+        g = BuildGraph()
+        g.requests = ["work on renamed objects"]
+        bs = g.add_block(0, "stage 1/2: shaper", "shaper", [])
+        bm = g.add_block(0, "stage 2/2: smesh", "smesh", [])
+
+        def make(tool, args, new):
+            nid = _step(c, g, bs, "shaper", tool, args)
+            var = g.nodes[nid].out_vars[-1]     # after its helper points
+            _step(c, g, bs, "shaper", "rename_object", {"name": var, "new_name": new})
+            return nid, var
+
+        n_box, box = make("make_box", {"center": [0, 0, 0], "dx": 100, "dy": 50, "dz": 20}, "Plate")
+        make("make_axis", {"point": [0, 0, 0], "direction": [0, 0, 1]}, "Hinge")
+        make("make_point", {"x": 200, "y": 0, "z": 0}, "Pin")
+        make("make_plane", {"point": [0, 0, 0], "normal": [1, 0, 0]}, "Middle")
+
+        r = c.call_tool("measure", {"names": ["Plate"]}, module="shaper")
+        assert r["ok"] and r["measurements"][box]["volume"] == pytest.approx(1e5), r
+        for module in ("shaper", "smesh"):
+            r = c.call_tool("get_subshapes", {
+                "shape": "Plate", "sub_type": "face",
+                "where": {"on_plane": {"point": [0, 0, 10], "normal": [0, 0, 1]}, "state": "on"}},
+                module=module)
+            assert r["ok"], r
+        r = c.call_tool("get_subshapes", {"shape": "Plate", "sub_type": "face"}, module="smesh")
+        top = max(r["subshapes"], key=lambda s: s["centre"][2])["id"]
+        _step(c, g, bm, "smesh", "name_subshapes", {"shape": "Plate", "ids": [top], "name": "top"})
+
+        _step(c, g, bs, "shaper", "make_sphere", {"center": "Pin", "radius": 5})
+        n_cut = _step(c, g, bs, "shaper", "partition",
+                      {"shapes": ["Plate"], "tools": ["Middle"]})
+        n_rot = _step(c, g, bs, "shaper", "rotate",
+                      {"shape": g.nodes[n_cut].out_vars[-1], "axis": "Hinge", "angle_deg": 90})
+        turned = g.nodes[n_rot].out_vars[-1]
+        r = c.call_tool("measure", {"names": [turned]}, module="shaper")
+        assert r["measurements"][turned]["size"] == pytest.approx([50, 100, 20], abs=1e-3)
+
+        # an edit of the first step rebuilds the ones that used the new names
+        edited, _ = apply_edit(c, g, n_box, "dx", 150)
+        turned = edited.nodes[n_rot].out_vars[-1]
+        r = c.call_tool("measure", {"names": [turned]}, module="shaper")
+        assert r["measurements"][turned]["size"] == pytest.approx([50, 150, 20], abs=1e-3)
+        r = c.call_tool("measure", {"names": ["Plate"]}, module="shaper")
+        assert r["ok"] and r["measurements"][box], r
+    finally:
+        c.close()

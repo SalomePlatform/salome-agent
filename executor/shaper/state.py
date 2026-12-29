@@ -201,6 +201,51 @@ def resolve_name(st: ShaperState, name: str) -> str | None:
     return None
 
 
+# Arguments that name an object of the document. `name` and `new_name` are left out
+# (they name a new thing), and so are ids of sketch entities, edges and faces.
+_OBJECT_ARGS = frozenset({
+    "sketch", "base", "target", "objects", "tools", "names", "shape", "shape1", "shape2",
+    "shapes", "to", "path", "first", "second", "plane", "axis", "entity", "center", "origin",
+    "pnt1", "pnt2", "point", "points", "vector", "vector2"})
+_WORLD_NAMES = frozenset({"O", "OX", "OY", "OZ", "XOY", "XOZ", "ZOX", "YOZ"})
+
+
+def with_handles(executor, tool_name: str, args: dict) -> dict:
+    """`args` with the current name of each renamed session object replaced by its
+    handle: the tools look objects up by handle, and would take the new name for an
+    object of another Part."""
+    st = executor.__dict__.get("shaper_state")
+    if st is None:
+        return args
+    renamed = {disp: resolve_name(st, disp) for disp in st.display_names.values()
+               if disp not in _WORLD_NAMES}
+    renamed = {disp: var for disp, var in renamed.items() if var not in (None, disp)}
+    if not renamed:
+        return args
+
+    def swap(v):
+        if isinstance(v, str):
+            return renamed.get(v, v)
+        if isinstance(v, list):
+            return [swap(x) if isinstance(x, str) else x for x in v]
+        return v
+
+    def swap_of(v):         # a face or edge of a shape: {"face": "F2", "of": shape}
+        return {**v, "of": swap(v["of"])} if isinstance(v, dict) and "of" in v else v
+
+    out = dict(args)
+    keys = _OBJECT_ARGS
+    if tool_name.startswith("sketch_"):
+        keys = {"sketch"}
+        if tool_name == "sketch_add" and isinstance(args.get("entities"), list):
+            out["entities"] = [swap_of(e) for e in args["entities"]]
+    elif tool_name == "make_filling":
+        keys = keys | {"edges"}
+    for k in keys & args.keys():
+        out[k] = swap_of(swap(args[k]))
+    return out
+
+
 def display_name(st: ShaperState, var: str) -> str:
     """Current SHAPER / Object Browser name of a handle."""
     return st.display_names.get(var, var)

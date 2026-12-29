@@ -2,7 +2,7 @@
 # LGPL 2.1 or later
 from executor.shaper.features import _base_selections, _build, _operands
 from executor.shaper.primitives import _XYZ, _point
-from executor.shaper.state import new_name, state, tool
+from executor.shaper.state import display_name, new_name, state, tool
 
 _POINTS = {"type": "array", "items": _XYZ, "minItems": 2,
            "description": "points: [x, y, z] or make_point names"}
@@ -109,7 +109,7 @@ def _sketch_path_edges(st, sketch: str) -> list:
         names = [r.data().name() for r in feat.results()
                  if r.shape() is not None and r.shape().isEdge()]
         if names:
-            out.append(f'model.selection("EDGE", "{sketch}/{names[0]}")')
+            out.append(f'model.selection("EDGE", "{display_name(st, sketch)}/{names[0]}")')
     if not out:
         raise ValueError(f"{sketch} has no drawn lines or arcs to sweep along "
                          "(construction curves are left out)")

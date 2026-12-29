@@ -1228,3 +1228,63 @@ def test_forget_of_a_renamed_geom_group_of_smesh_removes_it_from_the_study():
 def test_rename_call_picks_the_module_of_a_study_object(entry, expected):
     got = rename_call({"name": "Old", **entry}, "New")
     assert got == (expected and (expected[0], {"name": "Old", "new_name": "New", **expected[1]}))
+
+
+# ---------------------------------------------------------------------------
+# 10. SHAPER tools take a renamed session object by its new name
+# ---------------------------------------------------------------------------
+def _renamed_shaper_backend(monkeypatch):
+    feats = {n: _FakeShaperFeat(k, n, [_FakeShaperResult(n)])
+             for n, k in (("sa_box_1", "Box"), ("sa_axis_1", "Axis"), ("sa_box_2", "Box"))}
+    b, st, _, _ = _make_shaper_backend(monkeypatch, session_objs=[
+        ("sa_box_1", "solid", feats["sa_box_1"]), ("sa_axis_1", "axis", feats["sa_axis_1"]),
+        ("sa_box_2", "solid", feats["sa_box_2"])])
+    assert shaper_rename(b, {"name": "sa_box_1", "new_name": "box_1"})["ok"]
+    assert shaper_rename(b, {"name": "sa_axis_1", "new_name": "Hinge"})["ok"]
+    return b, st
+
+
+@pytest.mark.parametrize("tool, args, expected", [
+    ("measure", {"names": ["box_1", "sa_box_2"]}, {"names": ["sa_box_1", "sa_box_2"]}),
+    ("get_subshapes", {"shape": "box_1", "sub_type": "face"},
+     {"shape": "sa_box_1", "sub_type": "face"}),
+    ("rotate", {"shape": "box_1", "axis": "Hinge"}, {"shape": "sa_box_1", "axis": "sa_axis_1"}),
+    ("create_sketch", {"plane": {"face": "F2", "of": "box_1"}},
+     {"plane": {"face": "F2", "of": "sa_box_1"}}),
+    ("sketch_add", {"sketch": "s", "entities": [{"type": "projection", "of": "box_1"}]},
+     {"sketch": "s", "entities": [{"type": "projection", "of": "sa_box_1"}]}),
+    # names of new things and ids inside a sketch are not objects
+    ("make_group", {"shape": "box_1", "name": "box_1"}, {"shape": "sa_box_1", "name": "box_1"}),
+    ("sketch_copy", {"sketch": "s", "of": ["box_1"], "axis": "Hinge"},
+     {"sketch": "s", "of": ["box_1"], "axis": "Hinge"}),
+    ("make_sphere", {"center": [0, 0, 0], "r": 2}, {"center": [0, 0, 0], "r": 2}),
+])
+def test_shaper_tool_arguments_accept_the_new_name(monkeypatch, tool, args, expected):
+    b, _ = _renamed_shaper_backend(monkeypatch)
+    assert sh_state.with_handles(b, tool, args) == expected
+
+
+def test_shaper_measure_of_a_renamed_object_is_not_refused_as_foreign(monkeypatch):
+    # seen live: "'box_1' belongs to existing SHAPER part 'Part_1', while this session ..."
+    b, _ = _renamed_shaper_backend(monkeypatch)
+    monkeypatch.setattr("executor.shaper.features.measure", lambda ex, n: {"volume": 1000.0})
+    monkeypatch.setattr("executor.shaper.features.results_of", lambda ex, n: [])
+    monkeypatch.setattr(sh_state, "_find_part_with_object",
+                        lambda n: ("Part_1", object(), object()))
+    from executor import shaper
+    r = shaper.call_tool(b, "measure", {"names": ["box_1"]})
+    assert r["ok"], r
+    assert r["measurements"] == {"sa_box_1": {"volume": 1000.0}}
+
+
+def test_selecting_a_renamed_axis_uses_its_current_name(monkeypatch):
+    from executor.shaper.primitives import _axis
+    b, _ = _renamed_shaper_backend(monkeypatch)
+    assert _axis(b, "sa_axis_1", "axis") == ('model.selection("EDGE", \'Hinge\')', ["sa_axis_1"])
+
+
+def test_world_axis_is_never_taken_for_an_object_renamed_like_it(monkeypatch):
+    b, _ = _renamed_shaper_backend(monkeypatch)
+    assert shaper_rename(b, {"name": "sa_axis_1", "new_name": "OX"})["ok"]
+    args = {"shape": "sa_box_1", "axis": "OX"}
+    assert sh_state.with_handles(b, "rotate", args) == args
