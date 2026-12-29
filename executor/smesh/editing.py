@@ -114,6 +114,35 @@ def _find_mesh_group(st, raw_name: str, mesh_hint: str | None):
     return hits[0] if hits else None
 
 
+def _rename_mesh_group(st, hit: tuple, new_name: str) -> dict:
+    m, gkey, gvar = hit
+    info = st.meshes[m]
+    v = mesh_var(info, m)
+    old_display = st.display_names.get(gvar, gkey) if gvar else gkey
+    if gvar is not None:
+        code = f"{gvar}.SetName({new_name!r})\nsmesh.SetName({gvar}, {new_name!r})"
+    else:
+        code = (f"for _g in {v}.GetGroups():\n"
+                f"    if _g.GetName() == {old_display!r}:\n"
+                f"        _g.SetName({new_name!r})\n"
+                f"        smesh.SetName(_g, {new_name!r})\n"
+                f"        break")
+    run(st, code)
+    if gvar is not None:
+        st.display_names[gvar] = new_name
+    else:
+        info.groups[new_name] = info.groups.pop(gkey, "")
+    return _renamed_in_mesh(info, m, code, gvar or new_name, old_display, new_name)
+
+
+def _renamed_in_mesh(info, m: str, code: str, name: str, old_name: str, new_name: str) -> dict:
+    rec = record("SetName", code, recv=mesh_var(info, m))
+    if info.foreign:
+        rec["keep"] = True
+    return {"ok": True, "records": bind_records(info, m) + [rec], "name": name, "mesh": m,
+            "old_name": old_name, "new_name": new_name, "foreign": info.foreign}
+
+
 def _check_smesh_collision(executor, new_name: str, current_key: str) -> None:
     st = state(executor)
     for other, info in st.meshes.items():
@@ -148,34 +177,11 @@ def tool_rename_object(executor, args: dict):
 
     # 1. Explicit mesh group via `mesh` (attaches foreign mesh if needed)
     if mesh_hint is not None:
-        info = mesh_of(executor, mesh_hint)
-        mkey = resolve_mesh(executor, mesh_hint) or mesh_hint
-        hit = _find_mesh_group(st, raw_name, mkey)
+        mesh_of(executor, mesh_hint)
+        hit = _find_mesh_group(st, raw_name, resolve_mesh(executor, mesh_hint) or mesh_hint)
         if hit is None:
             raise ValueError(f"no mesh group named {raw_name!r} on {mesh_hint}")
-        m, gkey, gvar = hit
-        v = mesh_var(info, m)
-        old_display = st.display_names.get(gvar, gkey) if gvar else gkey
-        if gvar is not None:
-            code = f"{gvar}.SetName({new_name!r})\nsmesh.SetName({gvar}, {new_name!r})"
-        else:
-            code = (f"for _g in {v}.GetGroups():\n"
-                    f"    if _g.GetName() == {old_display!r}:\n"
-                    f"        _g.SetName({new_name!r})\n"
-                    f"        smesh.SetName(_g, {new_name!r})\n"
-                    f"        break")
-        run(st, code)
-        if gvar is not None:
-            st.display_names[gvar] = new_name
-        else:
-            gtype = info.groups.pop(gkey, "")
-            info.groups[new_name] = gtype
-        rec = record("SetName", code, recv=v)
-        if info.foreign:
-            rec["keep"] = True
-        return {"ok": True, "records": bind_records(info, m) + [rec],
-                "name": gvar or new_name, "mesh": m, "old_name": old_display,
-                "new_name": new_name, "foreign": info.foreign}
+        return _rename_mesh_group(st, hit, new_name)
 
     # 2. Mesh (session-built or pre-existing SMESH mesh in the study)
     mkey = resolve_mesh(executor, raw_name)
@@ -209,30 +215,7 @@ def tool_rename_object(executor, args: dict):
     # 3. Unambiguous mesh group across loaded meshes
     hit = _find_mesh_group(st, raw_name, None)
     if hit is not None:
-        m, gkey, gvar = hit
-        info = st.meshes[m]
-        v = mesh_var(info, m)
-        old_display = st.display_names.get(gvar, gkey) if gvar else gkey
-        if gvar is not None:
-            code = f"{gvar}.SetName({new_name!r})\nsmesh.SetName({gvar}, {new_name!r})"
-        else:
-            code = (f"for _g in {v}.GetGroups():\n"
-                    f"    if _g.GetName() == {old_display!r}:\n"
-                    f"        _g.SetName({new_name!r})\n"
-                    f"        smesh.SetName(_g, {new_name!r})\n"
-                    f"        break")
-        run(st, code)
-        if gvar is not None:
-            st.display_names[gvar] = new_name
-        else:
-            gtype = info.groups.pop(gkey, "")
-            info.groups[new_name] = gtype
-        rec = record("SetName", code, recv=v)
-        if info.foreign:
-            rec["keep"] = True
-        return {"ok": True, "records": bind_records(info, m) + [rec],
-                "name": gvar or new_name, "mesh": m, "old_name": old_display,
-                "new_name": new_name, "foreign": info.foreign}
+        return _rename_mesh_group(st, hit, new_name)
 
     # 4. Geometry group created in SMESH
     gvar = raw_name if raw_name in st.geo_groups else next(

@@ -107,6 +107,13 @@ def _resolve_owned_geom_var(executor, raw_name: str) -> str | None:
     return None
 
 
+def _check_geom_collision(study, new_name: str, sobj) -> None:
+    for existing in study.FindObjectByName(new_name, "GEOM"):
+        live = existing.GetAllAttributes() if hasattr(existing, "GetAllAttributes") else True
+        if live and existing.GetID() != sobj.GetID():
+            raise ValueError(f"an object named {new_name!r} already exists in GEOM")
+
+
 @tool("rename_object", category="display",
       description='Rename a GEOM shape (session-built or pre-existing) in the SALOME Object Browser. Session handles still work in later calls.',
       schema={"type": "object", "properties": {"name": {"type": "string", "description": "published handle or current name"}, "new_name": {"type": "string", "description": "new name in the Object Browser"}}, "required": ["name", "new_name"]},
@@ -138,11 +145,7 @@ def tool_rename_object(executor, args: dict):
                 sobj = found[0] if found else None
             if sobj is None:
                 raise ValueError(f"no GEOM study object found for {var!r}")
-            sid = sobj.GetID()
-            for existing in study.FindObjectByName(new_name, "GEOM"):
-                live = existing.GetAllAttributes() if hasattr(existing, "GetAllAttributes") else True
-                if live and existing.GetID() != sid:
-                    raise ValueError(f"an object named {new_name!r} already exists in GEOM")
+            _check_geom_collision(study, new_name, sobj)
             set_sobject_name(study, sobj, new_name)
         if hasattr(shape, "SetName"):
             try:
@@ -179,11 +182,7 @@ def tool_rename_object(executor, args: dict):
         sobj, _ = resolve_study_object(executor, raw_name, ("GEOM",))
     except LookupError:
         raise KeyError(raw_name)
-    sid = sobj.GetID()
-    for existing in study.FindObjectByName(new_name, "GEOM"):
-        live = existing.GetAllAttributes() if hasattr(existing, "GetAllAttributes") else True
-        if live and existing.GetID() != sid:
-            raise ValueError(f"an object named {new_name!r} already exists in GEOM")
+    _check_geom_collision(study, new_name, sobj)
     old_display = sobj.GetName() if hasattr(sobj, "GetName") else raw_name
     set_sobject_name(study, sobj, new_name)
     if hasattr(sobj, "GetObject"):
