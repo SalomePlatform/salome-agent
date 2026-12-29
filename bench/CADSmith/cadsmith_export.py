@@ -67,10 +67,7 @@ def _export_shaper(ns: dict, names: list, out_stl: str, info: dict) -> None:
 def main(result_py: str, out_stl: str, out_json: str) -> int:
     info: dict = {"result_py": result_py}
     try:
-        try:
-            from salome.kernel import KernelBasis
-        except ImportError:
-            import KernelBasis
+        import KernelBasis
         KernelBasis.setSSLMode(True)
         names = _final_names(os.path.dirname(result_py))
         info["names"] = names

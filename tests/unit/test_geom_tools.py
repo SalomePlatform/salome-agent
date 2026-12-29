@@ -1620,7 +1620,7 @@ class TestDisplayTools:
         mock_salomeds = MagicMock()
         mock_salomeds.Color.return_value = MagicMock()
         monkeypatch.setattr("sys.modules",
-                          {**sys.modules, "salome": MagicMock(), "salome.kernel": MagicMock(SALOMEDS=mock_salomeds)},
+                          {**sys.modules, "SALOMEDS": mock_salomeds},
                           raising=False)
 
         ex = SimpleNamespace(

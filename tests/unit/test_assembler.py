@@ -75,7 +75,7 @@ def test_salomeds_import_added_when_color_used():
     }
     result = assemble(state)
     ast.parse(result)
-    assert "from salome.kernel import SALOMEDS" in result
+    assert "import SALOMEDS" in result
     assert "SALOMEDS.Color" in result
 
 
@@ -99,7 +99,7 @@ def test_both_salomeds_and_gui_imports_when_both_used():
     }
     result = assemble(state)
     ast.parse(result)
-    assert "from salome.kernel import SALOMEDS" in result
+    assert "import SALOMEDS" in result
     assert 'gg = salome.ImportComponentGUI("GEOM")' in result
 
 
@@ -324,7 +324,7 @@ def test_smesh_tool_block_after_shaper_gets_the_shaper_results_published():
                                                   "model.publishToShaperStudy()",
                                                   "model.begin()"]
     assert text.count("smesh = smeshBuilder.New()") == 1
-    assert "from salome.kernel import SMESH, StdMeshers" in text
+    assert "import SMESH, StdMeshers" in text
 
 
 def test_an_amend_block_that_only_sets_up_an_earlier_mesh_renders_without_a_warning(caplog):

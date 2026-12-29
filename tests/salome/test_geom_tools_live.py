@@ -707,7 +707,7 @@ class TestEndToEndScenarios:
         result_py = assemble(state)
 
         # Verify preamble includes SALOMEDS
-        assert "from salome.kernel import SALOMEDS" in result_py
+        assert "import SALOMEDS" in result_py
         assert "geomBuilder" in result_py
         assert "salome_init" in result_py
 
