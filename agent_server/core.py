@@ -111,6 +111,18 @@ class Core:
             call = lambda: pkg.check_results(b, req["names"])
             r = call() if module == "geom" else b.run_tool(call, TOOL_TIMEOUT)
             return {"id": rid, "ok": True, "results": r}
+        if cmd == "rename":
+            from agent_server.backend import evict_stale
+            evict_stale(b)
+            old_name = req["old_name"]
+            new_name = req["new_name"]
+            component = req.get("component")
+            r = b.rename(old_name, new_name, component=component)
+            if r.get("ok"):
+                if r.get("component") == "SHAPERSTUDY":
+                    _rename_side_modules(b, old_name, new_name)
+                b.refresh("GEOM")
+            return {"id": rid, **r}
         if cmd == "forget":
             r = b.forget(req["names"])
             gone = _forget_side_modules(b, req["names"])
@@ -160,3 +172,9 @@ def _show_side_modules(b, names: list, shown: bool) -> list:
 def _forget_side_modules(b, names: list) -> list:
     return [n for pkg in _side_modules()
             for n in b.run_tool(lambda: pkg.forget(b, names), TOOL_TIMEOUT)]
+
+
+def _rename_side_modules(b, old_name: str, new_name: str) -> None:
+    for pkg in _side_modules():
+        if hasattr(pkg, "sync_rename"):
+            b.run_tool(lambda p=pkg: p.sync_rename(b, old_name, new_name), TOOL_TIMEOUT)

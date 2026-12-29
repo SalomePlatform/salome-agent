@@ -69,7 +69,10 @@ request_conflict quoting those words. When such a value cannot be kept (compute
 refuses it), say in request_conflict what you used instead. Never change a value
 the user wrote without saying so there. A size you chose yourself is not a
 conflict: improve it. export_mesh writes a file:
-only when the request asks for one. If you abandon an attempt, call discard on
+only when the request asks for one. When the user asks to give a mesh or mesh
+group (new or pre-existing) a specific name in the Object Browser, call
+rename_object(name, new_name); for meshes built in this session, keep using
+their original handle in finish_stage. If you abandon an attempt, call discard on
 what you built for it.
 
 Tool calls are cheap: each answers in a few seconds, anything you build can be
@@ -127,11 +130,12 @@ PLANNER_TOOL_LINES = {
     "clear_mesh": "remove the elements, keep the setup",
     "remove_hypothesis": "remove a sizing rule",
     "convert_to_quadratic": "add mid-edge nodes",
+    "rename_object": "rename a mesh or mesh group in the SALOME Object Browser",
     "export_mesh": "write the mesh to a med, unv, stl or cgns file",
 }
 CORE_TOOLS = frozenset({"create_mesh", "mesh_tetra", "mesh_surface", "mesh_hexa",
                         "get_subshapes", "name_subshapes", "local_size",
-                        "group_on_geometry", "compute", "mesh_info"})
+                        "group_on_geometry", "compute", "mesh_info", "rename_object"})
 
 
 def _tool_lines() -> str:

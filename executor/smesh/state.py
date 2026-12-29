@@ -53,12 +53,13 @@ class GeoGroup:
 
 class MeshInfo:
     def __init__(self, shape: str, owner: str, *, foreign: bool = False, mesh_obj=None,
-                 var: str = "", has_shape: bool = True):
+                 var: str = "", has_shape: bool = True, initial_name: str = ""):
         self.shape, self.owner = shape, owner
         self.foreign = foreign
         self.mesh_obj = mesh_obj
         self.var = var
         self.has_shape = has_shape
+        self.initial_name = initial_name
         self.netgen_hyp_name: str | None = None
         self.existing_hypotheses: list[str] = []
         self.dim: int | None = None
@@ -82,6 +83,8 @@ class SmeshState:
         self.ns = ns
         self.meshes: dict[str, MeshInfo] = {}
         self.geo_groups: dict[str, GeoGroup] = {}
+        # owned handle -> current Object Browser display name (when renamed)
+        self.display_names: dict[str, str] = {}
 
 
 def state(executor) -> SmeshState:
@@ -111,31 +114,88 @@ def _study_lookup(executor, name: str, components: tuple[str, ...]):
         return None
 
 
+def _shaper_resolve(sh, name: str) -> tuple[str | None, str | None]:
+    if sh is None or not isinstance(name, str):
+        return None, None
+    dnames = getattr(sh, "display_names", None) or {}
+    if name in sh.objects:
+        return name, dnames.get(name, name)
+    for var, disp in dnames.items():
+        if disp == name and var in sh.objects:
+            return var, disp
+    return None, None
+
+
+def _geom_resolve(executor, name: str) -> str | None:
+    if not isinstance(name, str):
+        return None
+    if name in executor.geom_bindings:
+        return name
+    snames = getattr(executor, "study_names", None) or {}
+    for var, disp in snames.items():
+        if disp == name and var in executor.geom_bindings:
+            return var
+    return None
+
+
+def canonical_shape(executor, name):
+    if not isinstance(name, str):
+        return name
+    st = state(executor)
+    if name in st.geo_groups:
+        return name
+    for var, disp in st.display_names.items():
+        if disp == name and var in st.geo_groups:
+            return var
+    var, _ = _shaper_resolve(_shaper(executor), name)
+    if var is not None:
+        return var
+    gvar = _geom_resolve(executor, name)
+    if gvar is not None:
+        return gvar
+    return name
+
+
+def resolve_mesh(executor, name) -> str | None:
+    st = state(executor)
+    if not isinstance(name, str):
+        return None
+    if name in st.meshes:
+        return name
+    for var, disp in st.display_names.items():
+        if disp == name and var in st.meshes:
+            return var
+    return None
+
+
 def shape_ref(executor, name) -> tuple:
     st = state(executor)
     if not isinstance(name, str):
         raise ValueError(f"shape must be one published name, got {name!r}")
-    if name in st.geo_groups:
-        return group_ref(executor, name)[0], st.geo_groups[name].owner
+    canon = canonical_shape(executor, name)
+    if canon in st.geo_groups:
+        return group_ref(executor, canon)[0], st.geo_groups[canon].owner
     sh = _shaper(executor)
-    if sh is not None and name in sh.objects:
-        return f'_shaper_shape("{name}")', "shaper"
-    if name in executor.geom_bindings:
-        st.ns[name] = executor.geom_bindings[name]
-        return name, "geom"
+    var, disp = _shaper_resolve(sh, name)
+    if var is not None:
+        return f"_shaper_shape({json.dumps(disp)})", "shaper"
+    gvar = _geom_resolve(executor, name)
+    if gvar is not None:
+        st.ns[gvar] = executor.geom_bindings[gvar]
+        return gvar, "geom"
     found = _study_lookup(executor, name, ("SHAPERSTUDY", "GEOM"))
     if found is not None:
         _, comp = found
         if comp == "SHAPERSTUDY":
-            return f'_shaper_shape("{name}")', "shaper_study"
+            return f"_shaper_shape({json.dumps(name)})", "shaper_study"
         if "find_object" not in st.ns and "find_object" in executor.namespace:
             st.ns["find_object"] = executor.namespace["find_object"]
-        return f'find_object("{name}", "GEOM")', "geom_study"
+        return f'find_object({json.dumps(name)}, "GEOM")', "geom_study"
     try:
         from executor.shaper.state import ensure_object, model
         if ensure_object(executor, name):
             model().publishToShaperStudy()
-            return f'_shaper_shape("{name}")', "shaper_study"
+            return f"_shaper_shape({json.dumps(name)})", "shaper_study"
     except Exception:
         pass
     known = sorted([*((sh.objects if sh else {})), *executor.geom_bindings, *st.geo_groups])
@@ -145,23 +205,28 @@ def shape_ref(executor, name) -> tuple:
 
 def group_ref(executor, name) -> tuple:
     st = state(executor)
-    g = st.geo_groups.get(name)
+    canon = canonical_shape(executor, name)
+    g = st.geo_groups.get(canon)
+    sh = _shaper(executor)
     if g is None:
-        sh = _shaper(executor)
-        if sh is not None and name in getattr(sh, "groups", {}):
-            g = st.geo_groups[name] = GeoGroup(sh.groups[name], "shaper", "")
+        if sh is not None and canon in getattr(sh, "groups", {}):
+            g = st.geo_groups[canon] = GeoGroup(sh.groups[canon], "shaper", "")
         else:
             found = _study_lookup(executor, name, ("SHAPERSTUDY", "GEOM"))
             if found is not None:
                 _, comp = found
                 if comp == "SHAPERSTUDY":
-                    return f'_shaper_shape("{name}")', GeoGroup("", "shaper_study", "")
+                    return f"_shaper_shape({json.dumps(name)})", GeoGroup("", "shaper_study", "")
                 if "find_object" not in st.ns and "find_object" in executor.namespace:
                     st.ns["find_object"] = executor.namespace["find_object"]
-                return f'find_object("{name}", "GEOM")', GeoGroup("", "geom_study", "")
+                return f'find_object({json.dumps(name)}, "GEOM")', GeoGroup("", "geom_study", "")
             raise ValueError(f"no named group {name!r}; name faces or edges with "
                              "name_subshapes first")
-    return (f'_shaper_shape("{name}")' if g.owner == "shaper" else name), g
+    if g.owner == "shaper":
+        dnames = getattr(sh, "display_names", None) or {}
+        disp = dnames.get(canon, st.display_names.get(canon, canon))
+        return f"_shaper_shape({json.dumps(disp)})", g
+    return canon, g
 
 
 _RESERVED_VARS = frozenset({
@@ -212,9 +277,10 @@ def bind_records(info: MeshInfo, name: str, *, need_netgen: bool = False) -> lis
     if not info.foreign:
         return recs
     var = mesh_var(info, name)
-    code = f'{var} = smesh.Mesh(find_object({json.dumps(name)}, "SMESH"))'
+    lookup_name = info.initial_name or name
+    code = f'{var} = smesh.Mesh(find_object({json.dumps(lookup_name)}, "SMESH"))'
     rec = record("AttachMesh", code, recv=var)
-    if var != name:
+    if var != name or lookup_name != name:
         rec["keep"] = True
     recs.append(rec)
     if need_netgen and info.netgen and info.netgen_hyp_name:
@@ -262,7 +328,8 @@ def _attach_foreign_mesh(st: SmeshState, name: str, sobj) -> MeshInfo:
         has_shape = False
     shape_name, owner = _resolve_shape_meta(st, shp) if has_shape else ("", "smesh_study")
 
-    info = MeshInfo(shape_name, owner, foreign=True, mesh_obj=m, var=var, has_shape=has_shape)
+    info = MeshInfo(shape_name, owner, foreign=True, mesh_obj=m, var=var, has_shape=has_shape,
+                    initial_name=name)
 
     has_3d = has_2d = has_1d = False
     is_netgen_2d3d = is_netgen_2d = False
@@ -350,24 +417,31 @@ def evict_stale(executor) -> None:
     st = executor.__dict__.get("smesh_state")
     if st is None:
         return
+    study_names = getattr(executor, "study_names", None)
     for name, info in list(st.meshes.items()):
         if not _mesh_alive(st, name, info):
             st.meshes.pop(name, None)
+            st.display_names.pop(name, None)
+            if isinstance(study_names, dict):
+                study_names.pop(name, None)
             st.ns.pop(mesh_var(info, name), None)
             if info.netgen:
                 st.ns.pop(info.netgen, None)
     for gname in list(st.geo_groups):
         if not _corba_alive(st.ns.get(gname)):
             st.geo_groups.pop(gname, None)
+            st.display_names.pop(gname, None)
             st.ns.pop(gname, None)
 
 
 def mesh_of(executor, name, *, allow_foreign: bool = True) -> MeshInfo:
     st = state(executor)
-    m = st.meshes.get(name)
-    if m is not None and not _mesh_alive(st, name, m):
-        st.meshes.pop(name, None)
-        st.ns.pop(mesh_var(m, name), None)
+    key = resolve_mesh(executor, name)
+    m = st.meshes.get(key) if key is not None else None
+    if m is not None and not _mesh_alive(st, key, m):
+        st.meshes.pop(key, None)
+        st.display_names.pop(key, None)
+        st.ns.pop(mesh_var(m, key), None)
         if m.netgen:
             st.ns.pop(m.netgen, None)
         m = None

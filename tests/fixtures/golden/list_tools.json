@@ -1421,6 +1421,28 @@
     "category": "display"
   },
   {
+    "name": "rename_object",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "published handle or current name"
+        },
+        "new_name": {
+          "type": "string",
+          "description": "new name in the Object Browser"
+        }
+      },
+      "required": [
+        "name",
+        "new_name"
+      ]
+    },
+    "description": "Rename a GEOM shape (session-built or pre-existing) in the SALOME Object Browser. Session handles still work in later calls.",
+    "category": "display"
+  },
+  {
     "name": "check_shape",
     "parameters": {
       "type": "object",

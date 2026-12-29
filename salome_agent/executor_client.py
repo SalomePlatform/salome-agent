@@ -145,6 +145,10 @@ class ExecutorClient:
         limit = (_tool_timeout(module, name) or TOOL_TIMEOUT) + REFRESH_TIMEOUT
         return self._call("call_tool", limit, name=name, args=args, **extra)
 
+    def rename(self, old_name: str, new_name: str, component: str | None = None):
+        extra = {"component": component} if component is not None else {}
+        return self._call("rename", _RENAME_BOUND, old_name=old_name, new_name=new_name, **extra)
+
     def forget(self, names):
         return self._call("forget", _FORGET_BOUND, names=names)
 
@@ -183,6 +187,7 @@ class ExecutorClient:
 
 # forget and clear_study: the study pass, then each side module's own pass, then a refresh.
 _FORGET_BOUND = MAIN_THREAD_TIMEOUT + TOOL_TIMEOUT * len(SIDE_MODULES) + REFRESH_TIMEOUT
+_RENAME_BOUND = MAIN_THREAD_TIMEOUT + REFRESH_TIMEOUT
 
 
 def _tool_timeout(module, name):

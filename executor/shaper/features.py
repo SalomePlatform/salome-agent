@@ -1,12 +1,13 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
+import json
 import math
 
 from executor.shaper.sketch import exec_records
 from executor.shaper.state import (
     CONSTRUCTION, PUBLISH_LINE, _ForeignFeature, attach_part_records, construction_info,
-    ensure_object, forget, measure, new_name, publish_study, raw_box, record, results_of,
-    run, sketch_frame, sketch_of, state, tool, transaction,
+    display_name, ensure_object, forget, measure, new_name, publish_study, raw_box, record,
+    results_of, run, sketch_frame, sketch_of, state, tool, transaction,
 )
 
 _AXES = ("OX", "OY", "OZ")
@@ -42,7 +43,8 @@ def _base_selections(executor, base) -> tuple[list, list]:
                     f"{name} has a closed region inside another: taking the whole sketch "
                     "would fill the hole too. make_face on the material regions (the "
                     "sketch reply lists them), then use that face")
-            sels.append(f'model.selection("COMPOUND", "all-in-{name}")')
+            label = display_name(st, name)
+            sels.append(f'model.selection("COMPOUND", {json.dumps(f"all-in-{label}")})')
         elif name in st.objects:
             _not_construction(st, name)
             sels += _result_selections(st, name)
@@ -198,7 +200,8 @@ def tool_make_face(executor, args: dict):
             raise ValueError(f"{sk.name} has a closed region inside another: \"all\" would "
                              "fill the hole. List the material regions' indices instead "
                              "(the sketch reply lists them)")
-        sels = [f'model.selection("COMPOUND", "all-in-{sk.name}")']
+        label = display_name(st, sk.name)
+        sels = [f'model.selection("COMPOUND", {json.dumps(f"all-in-{label}")})']
         count = n
     else:
         if not isinstance(regions, list) or not regions:

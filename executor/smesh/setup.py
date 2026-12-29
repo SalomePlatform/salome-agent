@@ -1,7 +1,7 @@
 # Copyright (C) 2026  salome-agent authors
 # LGPL 2.1 or later
 from executor.smesh.state import (
-    MeshInfo, bind_records, group_ref, mesh_of, mesh_var, new_name, record,
+    MeshInfo, bind_records, canonical_shape, group_ref, mesh_of, mesh_var, new_name, record,
     require_shape, run, shape_ref, state, tool)
 
 
@@ -11,7 +11,7 @@ from executor.smesh.state import (
       schema={"type": "object", "properties": {"shape": {"type": "string"}},
               "required": ["shape"]})
 def tool_create_mesh(executor, args: dict):
-    shape = args.get("shape")
+    shape = canonical_shape(executor, args.get("shape"))
     expr, owner = shape_ref(executor, shape)
     st = state(executor)
     m = new_name(executor, "mesh")

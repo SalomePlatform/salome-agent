@@ -17,6 +17,21 @@ def fetch_existing_study(client) -> list[dict]:
     return [o for o in objs if isinstance(o, dict) and o.get("owned") is False and o.get("name")]
 
 
+_RENAME_MODULE = {"GEOM": "geom", "SHAPER": "shaper", "SHAPERSTUDY": "shaper", "SMESH": "smesh"}
+
+
+def rename_call(entry: dict, new_name: str) -> tuple[str, dict] | None:
+    """(module, arguments) of the rename_object call for a list_study entry;
+    None when no tool module renames objects of its component."""
+    module = _RENAME_MODULE.get(entry.get("component"))
+    if module is None:
+        return None
+    args = {"name": entry["name"], "new_name": new_name}
+    if entry.get("kind") in ("mesh_group", "submesh") and entry.get("parent"):
+        args["mesh"] = entry["parent"]
+    return module, args
+
+
 def _fmt_entry(obj: dict) -> str:
     tags = [obj.get("component") or ""]
     if obj.get("kind"):
