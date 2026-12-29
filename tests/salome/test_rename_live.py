@@ -190,7 +190,13 @@ def test_edit_before_reused_names_and_undo_live(running_server, tmp_path):
         # result.py, run in order on the study as it was, gives the same names
         script = render_script(edited, "reuse_live")
         c.forget(back.all_out_vars())
-        r = c.run(script, timeout=60)
+        # its export goes to the folder it runs from
+        r = c.run(f"import os\n_cwd = os.getcwd()\nos.chdir({str(tmp_path)!r})", timeout=60)
+        assert r["ok"], r
+        try:
+            r = c.run(script, timeout=60)
+        finally:
+            c.run("os.chdir(_cwd)", timeout=60)
         assert r["ok"], r
         assert {"N", "M", "MeshN", "MeshM", "Fine", "Local"} <= set(names())
         assert not {"Y", "MeshY"} & set(names())
