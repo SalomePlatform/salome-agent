@@ -837,6 +837,13 @@ def test_amend_routes_session_and_existing_study_objects_and_annotates_snapshot(
                                 {"name": "Sub_1", "new_name": "SousMaillage", "mesh": "Maillage"})
     assert len(sess.graph.nodes) == nodes + 1
 
+    # 5. Another component -> live study only, and the reply says so
+    r_o = sess.execute(client, "rename_object",
+                       {"name": "Case", "new_name": "Run", "component": "FIELDS"})
+    assert r_o["ok"] and r_o["in_script"] is False and "/undo" in r_o["note"]
+    assert client.calls[-1] == ("study", "rename", {
+        "old_name": "Case", "new_name": "Run", "component": "FIELDS"})
+
 
 def test_tool_specialist_allows_rename_only_smesh_stage_without_computed_mesh():
     from salome_agent.specialists.smesh import SMESH_SPEC
@@ -1182,3 +1189,13 @@ def test_smesh_rename_refuses_one_of_two_submeshes_of_the_same_name():
     r = smesh_call(b, "rename_object", {"name": "Sub_1", "new_name": "Inlet", "mesh": "M1"})
     assert not r["ok"] and "2 sub-meshes" in r["error"]
     assert len(study.FindObjectByName("Sub_1", "SMESH")) == 2
+
+
+def test_rename_outside_the_cad_components_needs_the_component():
+    b, study, _, _ = _make_geom_backend()
+    study.add("FIELDS", "Case", "0:1:9:1", object())
+    r = rename_in_study(b, "Case", "Run")
+    assert not r["ok"] and "component" in r["error"]
+    assert study.FindObjectByName("Case", "FIELDS")
+    r = rename_in_study(b, "Case", "Run", component="FIELDS")
+    assert r["ok"] and study.FindObjectByName("Run", "FIELDS")

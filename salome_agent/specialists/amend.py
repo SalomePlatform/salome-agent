@@ -77,8 +77,9 @@ RENAME_OBJECT_DEF = {
         "name": {"type": "string", "description": "published handle or current name in the study"},
         "new_name": {"type": "string", "description": "new name in the Object Browser"},
         "component": {"type": "string",
-                      "description": "optional study component (GEOM, SHAPER, SHAPERSTUDY, SMESH) "
-                                     "only if two components share the same object name"}},
+                      "description": "study component (GEOM, SHAPERSTUDY, SMESH, ...), only if two "
+                                     "components share the object name, or for an object "
+                                     "outside GEOM, SHAPER and SMESH"}},
         "required": ["name", "new_name"]}}
 
 REREAD_IMAGE_DEF = {
@@ -357,7 +358,8 @@ class AmendSession:
                 "event": "graph_edit", "op": "rename", "node": None, "param": None,
                 "old": r.get("old_name") or raw_name, "new": r.get("new_name") or new_name})
             return {**r, "changed": True, "in_script": False,
-                    "note": "study object renamed in the live study only (not part of result.py)"}
+                    "note": "study object renamed in the live study only: not part of "
+                            "result.py, and /undo does not take it back"}
         return r
 
     def execute(self, client, name: str, args: dict) -> dict:

@@ -456,33 +456,10 @@ def resolve_study_object(backend, name: str, components: tuple[str, ...],
     raise ValueError(f"multiple study objects named {name!r}: {desc} — hide the others or rename")
 
 
-def _component_label(comp) -> str:
-    if hasattr(comp, "ComponentDataType"):
-        try:
-            dt = comp.ComponentDataType()
-            if dt:
-                return dt
-        except Exception:
-            pass
-    return comp.GetName()
-
-
-def _walk_study_children(study, parent, comp_name: str, out: list) -> None:
-    it = study.NewChildIterator(parent)
-    while it.More():
-        sobj = it.Value()
-        it.Next()
-        if not _is_live_sobject(sobj):
-            continue
-        if sobj.GetName():
-            out.append((comp_name, sobj))
-        _walk_study_children(study, sobj, comp_name, out)
-
-
 def rename_in_study(backend, old_name: str, new_name: str,
                     component: str | None = None, is_visible=None) -> dict:
-    """Fallback study-level rename for sub-meshes or non-CAD SALOME components,
-    or direct cmd='rename' calls. Respects ownership: foreign objects stay unowned."""
+    """Study-level rename for objects of other SALOME components, which must be
+    named by `component`, or direct cmd='rename' calls. Respects ownership: foreign objects stay unowned."""
     try:
         new_name = validate_study_name(new_name)
     except ValueError as e:
@@ -500,27 +477,10 @@ def rename_in_study(backend, old_name: str, new_name: str,
             continue
         except ValueError as e:
             return {"ok": False, "error": str(e)}
-    if sobj is None and component is None and hasattr(study, "FindObjectID"):
-        root = study.FindObjectID("0:1")
-        if root is not None:
-            all_children: list[tuple[str, object]] = []
-            it = study.NewChildIterator(root)
-            while it.More():
-                comp = it.Value()
-                it.Next()
-                _walk_study_children(study, comp, _component_label(comp), all_children)
-            targets = set(_alias_targets(old_name, study_names))
-            found = [(c, s) for c, s in all_children if s.GetName() in targets]
-            if len(found) == 1:
-                target_comp, sobj = found[0]
-            elif len(found) > 1:
-                desc = ", ".join(f"{c} ({s.GetID()})" for c, s in found)
-                return {"ok": False,
-                        "error": f"multiple study objects named {old_name!r}: {desc} — "
-                                 "hide the others or pass component"}
     if sobj is None:
-        where = f" in {component}" if component else ""
-        return {"ok": False, "error": f"no study object named {old_name!r}{where}"}
+        where = (f"in {component}" if component else
+                 f"in {', '.join(_AGENT_COMPONENTS)}; for another component, pass component")
+        return {"ok": False, "error": f"no study object named {old_name!r} {where}"}
     sid = sobj.GetID()
     for existing in study.FindObjectByName(new_name, target_comp):
         if _is_live_sobject(existing) and existing.GetID() != sid:
